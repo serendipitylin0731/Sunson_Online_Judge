@@ -260,13 +260,7 @@ def _cell_value(cell, sst):
     return text
 
 
-def _read_xlsx(data):
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        names = set(z.namelist())
-        sst = _shared_strings(z.read('xl/sharedStrings.xml')) \
-            if 'xl/sharedStrings.xml' in names else []
-        path = _first_sheet_path(z, names)
-        xml_bytes = z.read(path)
+def _read_sheet_xml(xml_bytes, sst):
     root = ET.fromstring(xml_bytes)
     rows = []
     for row in root.iter():
@@ -287,6 +281,49 @@ def _read_xlsx(data):
         width = max(cells) + 1
         rows.append([cells.get(i, '') for i in range(width)])
     return rows
+
+
+def _sheet_targets(z, names):
+    """按工作簿里的顺序返回 [(工作表名, zip 内路径)]。"""
+    out = []
+    try:
+        rels = {}
+        if 'xl/_rels/workbook.xml.rels' in names:
+            root = ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))
+            for el in root.iter():
+                if _local(el.tag) == 'Relationship':
+                    rels[el.get('Id')] = (el.get('Target') or '').replace('\\', '/')
+        wb = ET.fromstring(z.read('xl/workbook.xml'))
+        for el in wb.iter():
+            if _local(el.tag) != 'sheet':
+                continue
+            rid = el.get('{%s}id' % NS_REL)
+            target = rels.get(rid, '')
+            if not target:
+                continue
+            if target.startswith('/'):
+                path = target.lstrip('/')
+            else:
+                path = 'xl/' + target.lstrip('./')
+            if path in names:
+                out.append((el.get('name') or '', path))
+    except Exception:
+        out = []
+    if not out:
+        cands = sorted(n for n in names
+                       if n.startswith('xl/worksheets/') and n.endswith('.xml'))
+        out = [('Sheet%d' % (i + 1), p) for i, p in enumerate(cands)]
+    return out
+
+
+def _read_xlsx(data):
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names = set(z.namelist())
+        sst = _shared_strings(z.read('xl/sharedStrings.xml')) \
+            if 'xl/sharedStrings.xml' in names else []
+        path = _first_sheet_path(z, names)
+        xml_bytes = z.read(path)
+    return _read_sheet_xml(xml_bytes, sst)
 
 
 def _read_delimited(data):
@@ -318,3 +355,29 @@ def read_table(data):
     if data[:2] == b'PK':
         return _read_xlsx(data)
     return _read_delimited(data)
+
+
+def read_sheets(data):
+    """读全部工作表：返回 [{'name': 工作表名, 'rows': 二维表}, ...]。
+
+    CSV / TSV 只有一张工作表，名字固定为 Sheet1。
+    """
+    if not data:
+        return []
+    if data[:2] != b'PK':
+        return [{'name': 'Sheet1', 'rows': _read_delimited(data)}]
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            names = set(z.namelist())
+            sst = _shared_strings(z.read('xl/sharedStrings.xml')) \
+                if 'xl/sharedStrings.xml' in names else []
+            out = []
+            for name, path in _sheet_targets(z, names):
+                try:
+                    out.append({'name': name, 'rows': _read_sheet_xml(z.read(path), sst)})
+                except Exception:
+                    out.append({'name': name, 'rows': []})
+            return out
+    except zipfile.BadZipFile:
+        raise ValueError('不是有效的 xlsx 文件')
+

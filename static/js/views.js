@@ -280,7 +280,7 @@
     }
     A.setCrumb([{ t: '题库', href: '#/problems' }, { t: 'P' + p.id }]);
     const rate = p.submit_count ? Math.round(p.ac_count / p.submit_count * 100) : 0;
-    const tab = V.pTab || 'desc';
+    const tab = A.query.tab || V.pTab || 'desc';
 
     view().innerHTML = `
     ${assignment ? `<div class="card" style="margin-bottom:14px;border-color:#ddd6fe;background:#faf8ff">
@@ -316,6 +316,8 @@
           <button class="tab ${tab === 'desc' ? 'on' : ''}" onclick="V.switchTab('desc')">题目描述</button>
           <button class="tab ${tab === 'submit' ? 'on' : ''}" onclick="V.switchTab('submit')">提交代码</button>
           <button class="tab ${tab === 'mine' ? 'on' : ''}" onclick="V.switchTab('mine')">我的评测</button>
+          <button class="tab ${tab === 'posts' ? 'on' : ''}" onclick="V.switchTab('posts')">题解讨论
+            ${p.post_count ? `<span class="badge primary" style="margin-left:5px">${p.post_count}</span>` : ''}</button>
         </div>
         <div class="card-body" id="pTab" style="padding-top:16px"></div>
       </div>
@@ -358,10 +360,15 @@
     if (!p) return;
     V.pTab = t;
     document.querySelectorAll('.tabs .tab').forEach((el, i) => {
-      el.classList.toggle('on', ['desc', 'submit', 'mine'][i] === t);
+      el.classList.toggle('on', ['desc', 'submit', 'mine', 'posts'][i] === t);
     });
     const box = document.getElementById('pTab');
     if (!box) return;
+
+    if (t === 'posts') {
+      V.problemPosts(box, p);
+      return;
+    }
 
     if (t === 'desc') {
       box.innerHTML = `<div class="md">
@@ -819,6 +826,9 @@
             <div class="flex" style="margin-bottom:8px">
               <span class="badge ${cls}">${txt}</span>
               <span class="badge" style="background:#fffbeb;color:#b45309">+${a.reward} 积分</span>
+              ${(a.class_names && a.class_names.length)
+                ? `<span class="badge info" title="${A.esc(a.audience)}">${A.esc(a.class_names[0])}${a.class_names.length > 1 ? ' 等 ' + a.class_names.length + ' 个班' : ''}</span>`
+                : '<span class="badge">全体</span>'}
               <span class="right small muted">${a.problem_count} 题</span>
             </div>
             <h3 style="font-size:16px;margin-bottom:6px">${A.esc(a.title)}</h3>
@@ -845,6 +855,9 @@
           <div class="flex" style="margin-bottom:8px">
             <span class="badge ${cls}">${txt}</span>
             <span class="badge" style="background:#fffbeb;color:#b45309">完成后 +${a.reward} 积分</span>
+            ${(a.class_names && a.class_names.length)
+              ? `<span class="badge info">下发：${A.esc(a.audience)}</span>`
+              : '<span class="badge">全体学生</span>'}
             ${a.done ? '<span class="badge ok">✓ 已完成</span>' : ''}
           </div>
           <h1 style="font-size:21px;margin-bottom:8px">${A.esc(a.title)}</h1>

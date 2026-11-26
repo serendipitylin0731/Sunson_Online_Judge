@@ -439,8 +439,9 @@
   V.adminTab = 'overview';
   const ATABS = [
     ['overview', '概览', 'chart'], ['problems', '题目', 'list'], ['users', '用户', 'user'],
-    ['contests', '竞赛', 'trophy'], ['assignments', '作业', 'clip'], ['resources', '资料', 'book'],
-    ['mall', '商城', 'gift'], ['redemptions', '兑换处理', 'coin'], ['settings', '设置', 'shield'],
+    ['classes', '班级', 'layers'], ['contests', '竞赛', 'trophy'], ['assignments', '作业', 'clip'],
+    ['resources', '资料', 'book'], ['mall', '商城', 'gift'], ['redemptions', '兑换处理', 'coin'],
+    ['plagiarism', '代码查重', 'scan'], ['settings', '设置', 'shield'],
   ];
 
   V.admin = async function () {
@@ -449,6 +450,7 @@
       view().innerHTML = `<div class="card"><div class="card-body">${emptyBox('需要管理员权限', '', '🔒')}</div></div>`;
       return;
     }
+    if (A.query.tab) V.adminTab = A.query.tab;
     A.setCrumb([{ t: '管理后台' }]);
     view().innerHTML = `
       <div class="page-head"><div><h1>管理后台</h1><p>维护题库、竞赛、作业、资料与积分商城</p></div>
@@ -460,8 +462,9 @@
       <div id="adBody"><div style="padding:40px;text-align:center;color:#9aa3b5">加载中…</div></div>`;
     const fns = {
       overview: V.adOverview, problems: V.adProblems, users: V.adUsers,
-      contests: V.adContests, assignments: V.adAssignments, resources: V.adResources,
-      mall: V.adMall, redemptions: V.adRedemptions, settings: V.adSettings,
+      classes: V.adClasses, contests: V.adContests, assignments: V.adAssignments,
+      resources: V.adResources, mall: V.adMall, redemptions: V.adRedemptions,
+      plagiarism: V.adPlagiarism, settings: V.adSettings,
     };
     await (fns[V.adminTab] || V.adOverview)();
   };
@@ -512,7 +515,10 @@
     box.innerHTML = `
       <div class="flex" style="margin-bottom:14px">
         <span class="small muted">共 ${d.total} 道题（含隐藏与比赛题）</span>
-        <button class="btn btn-primary btn-sm right" onclick="V.adminNewProblem()">+ 新建题目</button>
+        <div class="right flex" style="gap:8px">
+          <button class="btn btn-sm" onclick="V.importProblems()">批量导入题目</button>
+          <button class="btn btn-primary btn-sm" onclick="V.adminNewProblem()">+ 新建题目</button>
+        </div>
       </div>
       <div class="card"><div class="table-wrap"><table class="tbl">
         <thead><tr><th style="width:60px">ID</th><th>标题</th><th style="width:120px">难度</th>
@@ -683,11 +689,27 @@
   };
 
   // ---------- 用户管理
+  V._usel = new Set();
+  V._ukw = '';
+  V._uclass = '';
+
   V.adUsers = async function () {
     const kw = V._ukw || '';
-    const list = await A.get('/api/admin/users' + (kw ? '?keyword=' + encodeURIComponent(kw) : ''));
+    const cid = V._uclass || '';
+    const qs = new URLSearchParams();
+    if (kw) qs.set('keyword', kw);
+    if (cid) qs.set('class_id', cid);
+    const [list, classes] = await Promise.all([
+      A.get('/api/admin/users' + (qs.toString() ? '?' + qs.toString() : '')),
+      A.get('/api/classes'),
+    ]);
     const box = document.getElementById('adBody');
     const pending = list.filter((u) => u.status === 'pending');
+    // 筛选后自动清掉不可见的选择，避免误操作
+    const visible = new Set(list.map((u) => u.id));
+    [...V._usel].forEach((id) => { if (!visible.has(id)) V._usel.delete(id); });
+    const nSel = V._usel.size;
+
     box.innerHTML = `
       ${pending.length ? `<div class="card" style="margin-bottom:16px;border-color:#fde68a">
         <div class="card-head"><h3>待审核注册申请（${pending.length}）</h3></div>
@@ -704,23 +726,51 @@
 
       <div class="card">
         <div class="card-head"><h3>全部用户（${list.length}）</h3>
-          <div class="right flex" style="gap:8px">
+          <div class="right flex" style="gap:8px;flex-wrap:wrap">
+            <select class="select" style="height:30px;width:130px" onchange="V.adClassFilter(this.value)">
+              <option value="">全部班级</option>
+              ${classes.map((c) => `<option value="${c.id}" ${String(c.id) === String(cid) ? 'selected' : ''}>${A.esc(c.name)}（${c.member_count}）</option>`).join('')}
+            </select>
             <input class="input" id="uSearch" placeholder="搜索用户名 / 昵称，回车确认"
-              style="height:30px;width:200px" value="${A.esc(kw)}"
+              style="height:30px;width:190px" value="${A.esc(kw)}"
               onkeydown="if(event.key==='Enter')V.adSearchUser(this.value)">
+            <a class="btn btn-sm" href="/api/admin/export/grades?scope=overall">导出总成绩</a>
             <button class="btn btn-sm" onclick="V.importUsers()">批量导入学生</button>
           </div></div>
+
+        <div class="bulkbar" id="bulkBar" style="display:${nSel ? 'flex' : 'none'}">
+          <span>已选 <b id="bulkCount">${nSel}</b> 个账号</span>
+          <div class="right flex" style="gap:6px">
+            <button class="btn btn-sm" onclick="V.bulkUsers('reset_password')">批量重置密码</button>
+            <button class="btn btn-sm" onclick="V.bulkUsers('approve')">批量通过</button>
+            <button class="btn btn-sm" onclick="V.bulkUsers('ban')">批量封禁</button>
+            <button class="btn btn-sm btn-danger" onclick="V.bulkUsers('delete')">批量删除</button>
+            <button class="btn btn-sm btn-ghost" onclick="V.uselClear()">取消选择</button>
+          </div>
+        </div>
+
         <div class="table-wrap"><table class="tbl">
-          <thead><tr><th>用户</th><th style="width:110px">角色</th><th style="width:100px">状态</th>
-            <th class="num" style="width:80px">通过</th><th class="num" style="width:80px">积分</th>
-            <th style="width:150px">注册时间</th><th style="width:280px"></th></tr></thead>
+          <thead><tr>
+            <th style="width:38px" class="center"><input type="checkbox" id="uselAll"
+              ${nSel && nSel === list.filter((u) => u.role !== 'admin').length ? 'checked' : ''}
+              onchange="V.uselAll(this.checked)"></th>
+            <th>用户</th><th style="width:110px">角色</th><th style="width:100px">状态</th>
+            <th style="width:150px">班级</th>
+            <th class="num" style="width:70px">通过</th><th class="num" style="width:70px">积分</th>
+            <th style="width:140px">注册时间</th><th style="width:300px"></th></tr></thead>
           <tbody>${list.map((u) => `<tr>
+            <td class="center"><input type="checkbox" class="usel" data-id="${u.id}"
+              ${V._usel.has(u.id) ? 'checked' : ''} ${u.role === 'admin' ? 'disabled title="管理员账号不参与批量操作"' : ''}
+              onchange="V.uselOne(${u.id}, this.checked)"></td>
             <td><div class="flex"><span class="avatar sm">${A.esc(A.initials(u.display_name))}</span>
               <div><div class="cell-title">${A.esc(u.display_name)}</div>
               <div class="cell-sub">@${A.esc(u.username)}</div></div></div></td>
             <td>${u.role === 'admin' ? '<span class="badge primary">管理员</span>' : '<span class="badge">学生</span>'}</td>
             <td>${{ active: '<span class="badge ok">正常</span>', pending: '<span class="badge warn">待审核</span>',
               banned: '<span class="badge err">已封禁</span>' }[u.status] || u.status}</td>
+            <td>${(u.classes && u.classes.length)
+              ? u.classes.map((n) => `<span class="tag">${A.esc(n)}</span>`).join('')
+              : '<span class="muted small">—</span>'}</td>
             <td class="num small">${u.solved}</td>
             <td class="num"><b style="color:#b45309">${u.points}</b></td>
             <td class="small muted">${A.fmtDate(u.created_at)}</td>
@@ -740,6 +790,66 @@
   V.adSearchUser = function (kw) {
     V._ukw = kw.trim();
     V.adUsers();
+  };
+
+  V.adClassFilter = function (cid) {
+    V._uclass = cid || '';
+    V.adUsers();
+  };
+
+  V.uselOne = function (id, on) {
+    if (on) V._usel.add(id); else V._usel.delete(id);
+    V.uselSync();
+  };
+
+  V.uselAll = function (on) {
+    document.querySelectorAll('input.usel:not(:disabled)').forEach((el) => {
+      el.checked = on;
+      const id = +el.dataset.id;
+      if (on) V._usel.add(id); else V._usel.delete(id);
+    });
+    V.uselSync();
+  };
+
+  V.uselClear = function () {
+    V._usel.clear();
+    document.querySelectorAll('input.usel').forEach((el) => { el.checked = false; });
+    V.uselSync();
+  };
+
+  V.uselSync = function () {
+    const bar = document.getElementById('bulkBar');
+    const cnt = document.getElementById('bulkCount');
+    if (cnt) cnt.textContent = V._usel.size;
+    if (bar) bar.style.display = V._usel.size ? 'flex' : 'none';
+  };
+
+  V.bulkUsers = async function (action) {
+    const ids = [...V._usel];
+    if (!ids.length) return A.toast('请先勾选要操作的用户', 'err');
+    const labels = { reset_password: '批量重置密码', approve: '批量通过审核', ban: '批量封禁', delete: '批量删除' };
+    let password = '';
+    if (action === 'reset_password') {
+      password = await A.prompt({
+        title: '批量重置密码', label: `将选中的 ${ids.length} 个账号密码重置为`,
+        value: '123456', hint: '管理员账号会自动跳过；重置后这些用户的登录状态会失效',
+      });
+      if (!password) return;
+      if (password.length < 6) return A.toast('密码至少 6 位', 'err');
+    }
+    const extra = action === 'delete'
+      ? '<br><span class="small" style="color:#dc2626">会同时删除这些学生的提交记录、积分流水、兑换记录和讨论帖，操作不可恢复。</span>'
+      : '<br><span class="small muted">管理员账号与当前登录账号会自动跳过。</span>';
+    const ok = await A.confirm(
+      `确定对选中的 <b>${ids.length}</b> 个账号执行「${labels[action]}」吗？${extra}`,
+      { danger: action === 'delete', okText: '确定执行' });
+    if (!ok) return;
+    try {
+      const r = await A.post('/api/admin/users/bulk', { action, ids, password });
+      A.toast(r.message || '操作完成');
+      V._usel.clear();
+      V.adUsers();
+    } catch (e) { A.toast(e.message, 'err'); }
   };
 
   V.adUserAct = async function (id, action, role) {
@@ -769,6 +879,364 @@
       const r = await A.post(`/api/admin/users/${id}`, { action: 'reset_password', password: pw });
       A.toast(r.message);
     } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  // ---------- 班级分组
+  V.adClasses = async function () {
+    const list = await A.get('/api/classes');
+    const box = document.getElementById('adBody');
+    box.innerHTML = `
+      <div class="flex" style="margin-bottom:14px">
+        <span class="small muted">共 ${list.length} 个班级 · 作业可以按班级下发，只有本班学生能看到</span>
+        <button class="btn btn-primary btn-sm right" onclick="V.classForm()">+ 新建班级</button>
+      </div>
+      ${list.length ? `<div class="grid grid-3">${list.map((c) => `
+        <div class="card">
+          <div class="card-body" style="padding:16px">
+            <div class="flex">
+              <span class="avatar">${A.esc(A.initials(c.name))}</span>
+              <div style="flex:1;min-width:0">
+                <div class="cell-title" style="font-size:14px">${A.esc(c.name)}</div>
+                <div class="cell-sub">${c.member_count} 名学生</div>
+              </div>
+            </div>
+            <div class="small muted" style="margin:10px 0 12px;min-height:19px">${A.esc(c.description || '暂无说明')}</div>
+            <div class="flex" style="gap:6px">
+              <button class="btn btn-sm btn-primary" onclick="V.classMembers(${c.id})">成员管理</button>
+              <button class="btn btn-sm btn-ghost" onclick="V.classForm(${c.id})">重命名</button>
+              <button class="btn btn-sm btn-ghost right" style="color:#dc2626" onclick="V.delClass(${c.id})">删除</button>
+            </div>
+          </div>
+        </div>`).join('')}</div>`
+        : `<div class="card"><div class="card-body">${emptyBox('还没有班级', '建一个班级，把学生加进去，就能按班布置作业了', '🏫')}</div></div>`}`;
+  };
+
+  V.classForm = async function (id) {
+    let c = { name: '', description: '' };
+    if (id) {
+      const list = await A.get('/api/classes');
+      c = list.find((x) => x.id === id) || c;
+    }
+    A.modal({
+      title: id ? '编辑班级' : '新建班级',
+      size: 'sm',
+      body: `
+        <div class="field"><label class="label">班级名称 <span class="req">*</span></label>
+          <input class="input" id="clsName" value="${A.esc(c.name)}" placeholder="例如：高一(1)班"></div>
+        <div class="field"><label class="label">说明</label>
+          <input class="input" id="clsDesc" value="${A.esc(c.description || '')}" placeholder="选填"></div>`,
+      footer: `<button class="btn" onclick="App.closeModal()">取消</button>
+        <button class="btn btn-primary" onclick="V.saveClass(${id || 0})">保存</button>`,
+    });
+    const el = document.getElementById('clsName');
+    if (el) el.focus();
+  };
+
+  V.saveClass = async function (id) {
+    const name = (document.getElementById('clsName').value || '').trim();
+    const description = (document.getElementById('clsDesc').value || '').trim();
+    if (!name) return A.toast('请填写班级名称', 'err');
+    try {
+      if (id) await A.put('/api/admin/classes/' + id, { name, description });
+      else await A.post('/api/admin/classes', { name, description });
+      A.closeModal(); A.toast('已保存'); V.adClasses();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  V.delClass = async function (id) {
+    if (!(await A.confirm('删除班级不会删除学生账号，但作业里的「下发班级」会一并移除。确定吗？',
+      { danger: true, okText: '删除' }))) return;
+    try {
+      await A.del('/api/admin/classes/' + id);
+      A.toast('已删除'); V.adClasses();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  V.classMembers = async function (id) {
+    const [c, all] = await Promise.all([A.get('/api/admin/classes/' + id), A.get('/api/admin/users')]);
+    const students = all.filter((u) => u.role !== 'admin' && u.status !== 'banned');
+    const sel = new Set((c.members || []).map((m) => m.id));
+    V._cm = { id, sel, students };
+    A.modal({
+      title: '成员管理 · ' + c.name,
+      size: 'lg',
+      body: `
+        <div class="flex" style="margin-bottom:12px;flex-wrap:wrap">
+          <div class="search-box" style="flex:1;max-width:280px">${A.icon('search', 15)}
+            <input class="input" id="cmSearch" placeholder="搜索姓名 / 用户名" oninput="V.cmFilter(this.value)"></div>
+          <span class="small muted right">已选 <b id="cmCount">${sel.size}</b> / ${students.length} 人</span>
+        </div>
+        <div class="cm-list" id="cmList">
+          ${students.map((u) => `
+            <label class="check cm-row" data-kw="${A.esc((u.username + ' ' + u.display_name).toLowerCase())}">
+              <input type="checkbox" data-id="${u.id}" ${sel.has(u.id) ? 'checked' : ''} onchange="V.cmToggle(${u.id}, this.checked)">
+              <span class="avatar sm">${A.esc(A.initials(u.display_name))}</span>
+              <span style="flex:1;min-width:0">
+                <span class="cell-title">${A.esc(u.display_name)}</span>
+                <span class="cell-sub">@${A.esc(u.username)}</span>
+              </span>
+              ${u.classes && u.classes.length ? `<span class="tag">${A.esc(u.classes[0])}</span>` : ''}
+            </label>`).join('') || '<div class="muted small" style="padding:16px">还没有学生账号</div>'}
+        </div>`,
+      footer: `<button class="btn" onclick="App.closeModal()">取消</button>
+        <button class="btn" onclick="V.cmAll(true)">全选</button>
+        <button class="btn" onclick="V.cmAll(false)">清空</button>
+        <button class="btn btn-primary" onclick="V.cmSave()">保存成员</button>`,
+    });
+  };
+
+  V.cmToggle = function (uid, on) {
+    if (on) V._cm.sel.add(uid); else V._cm.sel.delete(uid);
+    const el = document.getElementById('cmCount');
+    if (el) el.textContent = V._cm.sel.size;
+  };
+
+  V.cmAll = function (on) {
+    document.querySelectorAll('#cmList input[type=checkbox]').forEach((el) => {
+      const row = el.closest('.cm-row');
+      if (!row || row.style.display === 'none') return;
+      el.checked = on;
+      const uid = +el.dataset.id;
+      if (on) V._cm.sel.add(uid); else V._cm.sel.delete(uid);
+    });
+    const cnt = document.getElementById('cmCount');
+    if (cnt) cnt.textContent = V._cm.sel.size;
+  };
+
+  V.cmFilter = function (kw) {
+    const k = (kw || '').trim().toLowerCase();
+    document.querySelectorAll('#cmList .cm-row').forEach((row) => {
+      row.style.display = !k || (row.dataset.kw || '').includes(k) ? '' : 'none';
+    });
+  };
+
+  V.cmSave = async function () {
+    try {
+      const r = await A.post(`/api/admin/classes/${V._cm.id}/members`,
+        { mode: 'set', user_ids: [...V._cm.sel] });
+      A.closeModal(); A.toast('已保存，共 ' + r.count + ' 名学生');
+      V.adClasses();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  // ---------- 代码查重
+  V.adPlagiarism = async function () {
+    const d = await A.get('/api/admin/plagiarism');
+    const box = document.getElementById('adBody');
+    const thCfg = Math.min(0.99, Math.max(0.5, Number(d.threshold) || 0.8));
+    const thOpts = [...new Set([0.7, 0.8, 0.9, 0.95, Number(thCfg.toFixed(2))])].sort((a, b) => a - b);
+    const thDef = Number(thCfg.toFixed(2));
+    box.innerHTML = `
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-body" style="padding:16px 18px">
+          <div class="flex" style="gap:10px;flex-wrap:wrap">
+            <div class="field" style="margin:0;min-width:240px;flex:1">
+              <label class="label">选择题目</label>
+              <select class="select" id="plagProblem">
+                ${d.problems.map((p) => `<option value="${p.id}">P${p.id} ${A.esc(p.title)}（${p.users} 人 / ${p.subs} 次提交）</option>`).join('')}
+              </select>
+            </div>
+            <div class="field" style="margin:0;width:170px">
+              <label class="label">相似度阈值</label>
+              <select class="select" id="plagTh">
+                ${thOpts.map((v) => `<option value="${v}" ${v === thDef ? 'selected' : ''}>≥ ${Math.round(v * 100)}%</option>`).join('')}
+              </select>
+            </div>
+            <button class="btn btn-primary" style="align-self:flex-end" onclick="V.plagScan()">开始查重</button>
+          </div>
+          <p class="hint" style="margin-top:10px">对每道题取每位学生「最好的一次提交」两两比对；已做过变量改名、常量替换、注释删除的归一化。</p>
+        </div>
+      </div>
+      <div id="plagResult">${d.problems.length
+        ? `<div class="card"><div class="card-body">${emptyBox('选好题目后点「开始查重」', '至少需要 2 名学生在同一道题上有提交记录', '🔍')}</div></div>`
+        : `<div class="card"><div class="card-body">${emptyBox('还没有可查重的题目', '同一道题至少要有 2 名学生提交过', '📭')}</div></div>`}</div>`;
+    if (A.query.problem_id) {
+      const sel = document.getElementById('plagProblem');
+      const th = document.getElementById('plagTh');
+      if (sel) sel.value = String(A.query.problem_id);
+      if (th && A.query.threshold) th.value = A.query.threshold;
+      V.plagScan();
+    }
+  };
+
+  V.plagScan = async function () {
+    const sel = document.getElementById('plagProblem');
+    const th = document.getElementById('plagTh');
+    const box = document.getElementById('plagResult');
+    if (!sel || !box) return;
+    box.innerHTML = '<div style="padding:36px;text-align:center;color:#9aa3b5">正在比对代码，请稍候…</div>';
+    let d;
+    try {
+      d = await A.get(`/api/admin/plagiarism?problem_id=${sel.value}&threshold=${th.value}`);
+    } catch (e) {
+      box.innerHTML = `<div class="card"><div class="card-body">${emptyBox('查重失败', e.message, '😵')}</div></div>`;
+      return;
+    }
+    const pairs = d.pairs || [];
+    const students = d.students || [];
+    box.innerHTML = `
+      <div class="grid grid-3" style="margin-bottom:16px">
+        <div class="stat"><div class="ico">👥</div><div><b>${d.scanned}</b><span>参与比对的学生${d.truncated ? '（仅取前 60 人）' : ''}</span></div></div>
+        <div class="stat"><div class="ico">⚠️</div><div><b>${pairs.length}</b><span>相似度 ≥ ${Math.round(d.threshold * 100)}% 的组合</span></div></div>
+        <div class="stat"><div class="ico">🎯</div><div><b>${students.length}</b><span>涉及学生</span></div></div>
+      </div>
+
+      ${students.length ? `<div class="card" style="margin-bottom:16px">
+        <div class="card-head"><h3>需要重点关注的同学</h3><div class="right small muted">按最高相似度排序</div></div>
+        <div class="card-body" style="padding:10px 16px">
+          ${students.slice(0, 12).map((s) => `<div class="flex" style="padding:7px 0;border-bottom:1px dashed #f1f3f8">
+            <span class="avatar sm">${A.esc(A.initials(s.user.display_name))}</span>
+            <b class="small">${A.esc(s.user.display_name)}</b>
+            <span class="small muted">@${A.esc(s.user.username)}</span>
+            <span class="right small muted">与 ${A.esc(s.partner)} 最高 <b style="color:${s.max_similarity >= 0.95 ? '#dc2626' : '#b45309'}">${Math.round(s.max_similarity * 100)}%</b></span>
+          </div>`).join('')}
+        </div></div>` : ''}
+
+      ${pairs.length ? `<div class="card">
+        <div class="card-head"><h3>相似代码对</h3><div class="right small muted">${pairs.length} 组</div></div>
+        <div class="table-wrap"><table class="tbl">
+          <thead><tr><th style="width:120px">相似度</th><th>学生 A</th><th>学生 B</th>
+            <th class="num" style="width:80px">代码行数</th><th class="num" style="width:90px">状态</th>
+            <th style="width:110px"></th></tr></thead>
+          <tbody>${pairs.map((p) => `<tr>
+            <td>
+              <div class="flex" style="gap:7px"><b style="color:${p.similarity >= 0.95 ? '#dc2626' : '#b45309'}">${Math.round(p.similarity * 100)}%</b>
+              ${p.identical ? '<span class="badge err">完全一致</span>' : ''}</div>
+              <div class="progress" style="margin-top:4px;height:4px"><i style="width:${Math.round(p.similarity * 100)}%;background:${p.similarity >= 0.95 ? '#dc2626' : '#f59e0b'}"></i></div>
+            </td>
+            <td><div class="cell-title">${A.esc(p.a.display_name)}</div><div class="cell-sub">@${A.esc(p.a.username)} · #${p.a.submission_id}</div></td>
+            <td><div class="cell-title">${A.esc(p.b.display_name)}</div><div class="cell-sub">@${A.esc(p.b.username)} · #${p.b.submission_id}</div></td>
+            <td class="num small muted">${p.a.code_lines} / ${p.b.code_lines}</td>
+            <td class="num">${A.statusBadge(p.a.status)}</td>
+            <td class="num"><button class="btn btn-sm" onclick="V.plagCompare(${p.a.submission_id},${p.b.submission_id},${p.similarity})">对比代码</button></td>
+          </tr>`).join('')}</tbody></table></div>
+      </div>` : `<div class="card"><div class="card-body">${emptyBox('没有发现相似度超过阈值的代码', '可以调低阈值再试，或换一道题', '✅')}</div></div>`}
+      <p class="hint" style="margin-top:12px">${A.esc(d.note || '')}</p>`;
+  };
+
+  V.plagCompare = async function (aid, bid, sim) {
+    let a, b;
+    try {
+      [a, b] = await Promise.all([A.get('/api/submissions/' + aid), A.get('/api/submissions/' + bid)]);
+    } catch (e) { return A.toast(e.message, 'err'); }
+    A.modal({
+      title: `代码对比 · 相似度 ${Math.round(sim * 100)}%`,
+      size: 'lg',
+      body: `
+        <div class="code-compare">
+          <div>
+            <div class="flex small" style="margin-bottom:6px">
+              <b>${A.esc(a.user.display_name)}</b><span class="muted">@${A.esc(a.user.username)}</span>
+              <a class="right small" href="#/submission/${a.id}" onclick="App.closeModal()">#${a.id} →</a>
+            </div>
+            <pre class="code" style="max-height:56vh">${A.esc(a.code || '（代码不可见）')}</pre>
+          </div>
+          <div>
+            <div class="flex small" style="margin-bottom:6px">
+              <b>${A.esc(b.user.display_name)}</b><span class="muted">@${A.esc(b.user.username)}</span>
+              <a class="right small" href="#/submission/${b.id}" onclick="App.closeModal()">#${b.id} →</a>
+            </div>
+            <pre class="code" style="max-height:56vh">${A.esc(b.code || '（代码不可见）')}</pre>
+          </div>
+        </div>
+        <p class="hint" style="margin-top:10px">提示：先把变量名、注释、空行去掉再比对；判定抄袭前请结合题目难度与代码长度人工确认。</p>`,
+      footer: `<button class="btn" onclick="App.closeModal()">关闭</button>`,
+    });
+  };
+
+  // ---------- 题目批量导入
+  V.importProblems = function () {
+    A.modal({
+      title: '批量导入题目',
+      size: 'lg',
+      body: `
+        <div class="import-steps">
+          <div class="import-step">
+            <span class="step-no">1</span>
+            <div><b>下载模板</b>
+              <p class="small muted">模板有「题目列表」「测试数据」「填写说明」三个工作表，题面与数据分开填。</p></div>
+            <a class="btn btn-sm" href="/api/admin/problems/template" download>下载模板 .xlsx</a>
+          </div>
+          <div class="import-step">
+            <span class="step-no">2</span>
+            <div><b>填写题目</b>
+              <p class="small muted">一行一道题，标题必填；「序号」用来把「测试数据」表的测试点对到题目上。</p></div>
+          </div>
+          <div class="import-step">
+            <span class="step-no">3</span>
+            <div><b>填写测试数据</b>
+              <p class="small muted">一行一个测试点，同一个序号可以写多行；没有测试点的题目导入后无法评测。</p></div>
+          </div>
+        </div>
+        <div class="field" style="margin-top:16px">
+          <label class="label">选择填好的表格 <span class="req">*</span></label>
+          <input class="input" type="file" id="pimpFile" accept=".xlsx,.csv">
+        </div>
+        <div class="field"><label class="label">同名题目处理</label>
+          <select class="select" id="pimpDup">
+            <option value="skip">跳过（推荐，测试数据也不会重复追加）</option>
+            <option value="create">仍然新建一道同名题目</option>
+          </select></div>
+        <div id="pimpResult"></div>`,
+      footer: `<button class="btn" onclick="App.closeModal()">关闭</button>
+        <button class="btn btn-primary" id="pimpBtn" onclick="V.doImportProblems()">开始导入</button>`,
+    });
+    V._pimporting = false;
+  };
+
+  V.doImportProblems = async function () {
+    if (V._pimporting) return;
+    const input = document.getElementById('pimpFile');
+    const file = input && input.files && input.files[0];
+    if (!file) return A.toast('请先选择表格文件', 'err');
+    if (file.size > 16 * 1024 * 1024) return A.toast('文件不能超过 16MB', 'err');
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('on_duplicate', document.getElementById('pimpDup').value);
+    const btn = document.getElementById('pimpBtn');
+    V._pimporting = true;
+    btn.disabled = true; btn.textContent = '导入中…';
+    try {
+      const r = await A.api('POST', '/api/admin/problems/import', fd);
+      V.importProblemsResult(r);
+      A.toast(`导入完成：新增 ${r.created} 道题 / ${r.testcases} 个测试点`);
+      await A.refreshMeta();
+    } catch (e) {
+      A.toast(e.message, 'err');
+    } finally {
+      V._pimporting = false;
+      if (document.body.contains(btn)) { btn.disabled = false; btn.textContent = '继续导入'; }
+    }
+  };
+
+  V.importProblemsResult = function (r) {
+    const box = document.getElementById('pimpResult');
+    if (!box) return;
+    const issues = r.issues || [];
+    const kinds = { error: '<span class="badge err">失败</span>', skip: '<span class="badge">跳过</span>',
+      warn: '<span class="badge warn">提醒</span>' };
+    box.innerHTML = `
+      <div class="card" style="margin-top:18px">
+        <div class="card-head"><h3>导入结果</h3><span class="small muted right">共读取 ${r.total} 行</span></div>
+        <div class="card-body" style="padding:16px 18px">
+          <div class="flex" style="gap:26px;flex-wrap:wrap">
+            <div class="stat"><b style="color:#15803d">${r.created}</b><span>新增题目</span></div>
+            <div class="stat"><b style="color:#b45309">${r.skipped}</b><span>跳过</span></div>
+            <div class="stat"><b style="color:#0369a1">${r.testcases}</b><span>测试点</span></div>
+            <div class="stat"><b>${r.issue_count}</b><span>问题行</span></div>
+          </div>
+          ${(r.no_case || []).length ? `<p class="small" style="margin:12px 0 0;padding:9px 12px;background:#fffbeb;border-radius:8px">
+            ⚠️ 这些题目还没有测试数据，学生提交会无法评测：<b>${r.no_case.map(A.esc).join('、')}</b></p>` : ''}
+        </div>
+        ${issues.length ? `<div class="table-wrap" style="border-top:1px solid var(--border)">
+          <table class="tbl"><thead><tr><th style="width:70px">行号</th><th style="width:200px">题目</th>
+            <th style="width:80px">类型</th><th>说明</th></tr></thead>
+            <tbody>${issues.map((i) => `<tr><td class="num small">${i.row}</td>
+              <td class="small">${A.esc(i.title || '—')}</td>
+              <td>${kinds[i.kind] || A.esc(i.kind)}</td>
+              <td class="small">${A.esc(i.reason)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      </div>`;
+    if (box.scrollIntoView) box.scrollIntoView({ block: 'nearest' });
   };
 
   // ---------- 批量导入学生（Excel / CSV）
@@ -905,6 +1373,7 @@
           <td class="num small">${c.problem_count}</td>
           <td class="num small">${c.participants}</td>
           <td class="num">
+            <a class="btn btn-sm" href="/api/admin/export/grades?scope=contest&id=${c.id}">导出</a>
             <button class="btn btn-sm" onclick="V.adminEditContest(${c.id})">编辑</button>
             <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adDelContest(${c.id})">删除</button>
           </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('还没有竞赛')}</td></tr>`}</tbody>
@@ -1017,19 +1486,25 @@
         <button class="btn btn-primary btn-sm right" onclick="V.adminNewAssignment()">+ 布置作业</button>
       </div>
       <div class="card"><div class="table-wrap"><table class="tbl">
-        <thead><tr><th>标题</th><th style="width:100px">状态</th><th style="width:200px">截止时间</th>
-          <th class="num" style="width:70px">题目</th><th class="num" style="width:80px">奖励</th><th style="width:150px"></th></tr></thead>
+        <thead><tr><th>标题</th><th style="width:90px">状态</th><th style="width:160px">下发对象</th>
+          <th style="width:170px">截止时间</th>
+          <th class="num" style="width:60px">题目</th><th class="num" style="width:70px">奖励</th>
+          <th style="width:230px"></th></tr></thead>
         <tbody>${list.map((a) => `<tr>
           <td class="cell-title">${A.esc(a.title)}</td>
           <td>${{ upcoming: '<span class="badge info">未开始</span>', running: '<span class="badge ok">进行中</span>',
             ended: '<span class="badge err">已截止</span>' }[a.status]}</td>
+          <td class="small">${(a.class_names && a.class_names.length)
+            ? `<span class="badge info">${A.esc(a.audience)}</span>`
+            : '<span class="badge">全体学生</span>'}</td>
           <td class="small muted">${A.fmtDate(a.end_at)}</td>
           <td class="num small">${a.problem_count}</td>
           <td class="num small">+${a.reward}</td>
           <td class="num">
+            <a class="btn btn-sm" href="/api/admin/export/grades?scope=assignment&id=${a.id}">导出成绩</a>
             <button class="btn btn-sm" onclick="V.adminEditAssignment(${a.id})">编辑</button>
             <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adDelAssignment(${a.id})">删除</button>
-          </td></tr>`).join('') || `<tr><td colspan="6">${emptyBox('还没有作业')}</td></tr>`}</tbody>
+          </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('还没有作业')}</td></tr>`}</tbody>
       </table></div></div>`;
   };
 
@@ -1043,19 +1518,24 @@
     const now = new Date();
     const fmt = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     V.af = { id: null, title: '', description: '', start_at: fmt(now),
-      end_at: fmt(new Date(now.getTime() + 7 * 86400000)), reward: 15, visible: true, problem_ids: [] };
+      end_at: fmt(new Date(now.getTime() + 7 * 86400000)), reward: 15, visible: true,
+      problem_ids: [], class_ids: [] };
     V.openAssignmentForm();
   };
 
   V.adminEditAssignment = async function (id) {
     const a = await A.get('/api/admin/assignments/' + id);
     V.af = { id: a.id, title: a.title, description: a.description, start_at: toLocalInput(a.start_at),
-      end_at: toLocalInput(a.end_at), reward: a.reward, visible: !!a.visible, problem_ids: a.problem_ids || [] };
+      end_at: toLocalInput(a.end_at), reward: a.reward, visible: !!a.visible,
+      problem_ids: a.problem_ids || [], class_ids: a.class_ids || [] };
     V.openAssignmentForm();
   };
 
   V.openAssignmentForm = async function () {
-    const all = await A.get('/api/problems?page_size=100');
+    const [all, classes] = await Promise.all([
+      A.get('/api/problems?page_size=100'),
+      A.get('/api/classes'),
+    ]);
     const f = V.af;
     A.modal({
       title: f.id ? '编辑作业' : '布置作业',
@@ -1073,6 +1553,17 @@
           <div class="field"><label class="label">截止时间 <span class="req">*</span></label>
             <input class="input" type="datetime-local" value="${f.end_at}" onchange="V.af.end_at=this.value"></div>
         </div>
+        <div class="field"><label class="label">下发给</label>
+          ${classes.length ? `
+          <div class="flex" style="gap:6px;flex-wrap:wrap">
+            <span class="chip ${f.class_ids.length ? '' : 'on'}" id="afAllChip" onclick="V.afAllClasses()">全体学生</span>
+            ${classes.map((c) => `<span class="chip ${f.class_ids.includes(c.id) ? 'on' : ''}"
+              data-cid="${c.id}" onclick="V.afToggleClass(${c.id})">${A.esc(c.name)}（${c.member_count}）</span>`).join('')}
+          </div>
+          <div class="hint" id="afClassHint">${f.class_ids.length ? '只有勾选班级的学生能看到并提交这份作业' : '当前下发给全体学生'}</div>`
+          : `<div class="hint">还没有班级。<a href="javascript:void(0)" onclick="App.closeModal();V.adminTab='classes';V.admin()">先去建班级 →</a>
+             不建班级也可以布置给全体学生。</div>`}
+        </div>
         <div class="field"><label class="label">作业说明</label>
           <textarea class="textarea" rows="3" oninput="V.af.description=this.value">${A.esc(f.description)}</textarea></div>
         <div class="field"><label class="label">选择题目</label>
@@ -1088,6 +1579,28 @@
       footer: `<button class="btn" onclick="App.closeModal()">取消</button>
         <button class="btn btn-primary" onclick="V.saveAssignment()">保存</button>`,
     });
+  };
+
+  V.afToggleClass = function (cid) {
+    const arr = V.af.class_ids;
+    const i = arr.indexOf(cid);
+    if (i >= 0) arr.splice(i, 1); else arr.push(cid);
+    document.querySelectorAll('[data-cid]').forEach((el) => {
+      el.classList.toggle('on', arr.includes(+el.dataset.cid));
+    });
+    const allChip = document.getElementById('afAllChip');
+    if (allChip) allChip.classList.toggle('on', !arr.length);
+    const hint = document.getElementById('afClassHint');
+    if (hint) hint.textContent = arr.length ? '只有勾选班级的学生能看到并提交这份作业' : '当前下发给全体学生';
+  };
+
+  V.afAllClasses = function () {
+    V.af.class_ids = [];
+    document.querySelectorAll('[data-cid]').forEach((el) => el.classList.remove('on'));
+    const allChip = document.getElementById('afAllChip');
+    if (allChip) allChip.classList.add('on');
+    const hint = document.getElementById('afClassHint');
+    if (hint) hint.textContent = '当前下发给全体学生';
   };
 
   V.afToggle = function (pid, on) {
@@ -1324,6 +1837,10 @@
               ${full.judge_python ? '' : '<span class="badge ok" style="margin-left:6px">跟随服务</span>'}</div>
             <div class="hint" style="margin-top:4px">换解释器后，学生能 import 的库就是那个环境里装过的库。</div>
             <div class="divider"></div>
+            <div class="hint">默认查重阈值（0.5–0.99，越高越严格）：</div>
+            <input class="input" type="number" id="stPlag" step="0.05" min="0.5" max="0.99"
+              value="${A.esc(full.plagiarism_threshold || '0.80')}" style="width:120px;margin-top:6px">
+            <div class="divider"></div>
             <button class="btn btn-primary" onclick="V.savePointRules()">保存积分与评测设置</button>
           </div></div>
       </div>
@@ -1370,6 +1887,7 @@
         difficulty_points: JSON.stringify(dp),
         judge_workers: document.getElementById('stWorkers').value || '2',
         judge_python: (document.getElementById('stJudgePy') || {}).value || '',
+        plagiarism_threshold: (document.getElementById('stPlag') || {}).value || '0.80',
       });
       await A.refreshMeta();
       A.toast('设置已保存');

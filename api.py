@@ -20,6 +20,7 @@ import traceback
 import db
 import judge
 import xlsx
+import plagiarism
 
 ROUTES = []
 
@@ -101,6 +102,41 @@ def problem_card(p, status_map=None):
         'visible': p['visible'], 'contest_only': p['contest_only'],
         'my_status': (status_map or {}).get(p['id'], ''),
     }
+
+
+# ---------------------------------------------------------------- 班级辅助
+def class_name_map(conn):
+    return {r['id']: r['name'] for r in conn.execute('SELECT id,name FROM classes')}
+
+
+def class_ids_of_user(conn, uid):
+    if not uid:
+        return set()
+    return {r['class_id'] for r in conn.execute(
+        'SELECT class_id FROM class_members WHERE user_id=?', (uid,))}
+
+
+def assignment_audience(conn, a):
+    """返回 (班级 ID 列表, 班级名列表, 是否面向全体)。"""
+    ids = [int(x) for x in jl(a.get('class_ids'), []) if str(x).isdigit()]
+    if not ids:
+        return [], [], True
+    names = class_name_map(conn)
+    keep = [i for i in ids if i in names]
+    return keep, [names[i] for i in keep], not keep
+
+
+def can_see_assignment(conn, a, user):
+    if user and user['role'] == 'admin':
+        return True
+    if not a['visible']:
+        return False
+    ids, _, everyone = assignment_audience(conn, a)
+    if everyone:
+        return True
+    if not user:
+        return False
+    return bool(class_ids_of_user(conn, user['id']) & set(ids))
 
 
 # =====================================================================
@@ -437,6 +473,10 @@ def api_problem_detail(req):
         ac_users = db.one(conn.execute(
             "SELECT COUNT(DISTINCT user_id) c FROM submissions WHERE problem_id=? AND status='AC'", (pid,)))['c']
         tc_count = db.one(conn.execute('SELECT COUNT(*) c FROM testcases WHERE problem_id=?', (pid,)))['c']
+        post_count = db.one(conn.execute(
+            'SELECT COUNT(*) c FROM posts WHERE problem_id=? AND reply_to=0', (pid,)))['c']
+        solution_count = db.one(conn.execute(
+            "SELECT COUNT(*) c FROM posts WHERE problem_id=? AND reply_to=0 AND kind='solution'", (pid,)))['c']
         data = {
             'id': p['id'], 'title': p['title'], 'difficulty': p['difficulty'],
             'tags': jl(p['tags'], []), 'description': p['description'],
@@ -444,6 +484,7 @@ def api_problem_detail(req):
             'samples': jl(p['samples'], []), 'hint': p['hint'], 'source': p['source'],
             'time_limit': p['time_limit'], 'memory_limit': p['memory_limit'],
             'submit_count': submit_count, 'ac_count': ac_users, 'testcase_count': tc_count,
+            'post_count': post_count, 'solution_count': solution_count,
             'contest_only': p['contest_only'], 'visible': p['visible'],
             'my_best': None,
         }
@@ -487,6 +528,7 @@ def api_submit(req):
         if aid:
             a = db.one(conn.execute('SELECT * FROM assignments WHERE id=?', (aid,)))
             need(a, '作业不存在', 404)
+            need(can_see_assignment(conn, a, req.user), '这份作业没有下发给你的班级', 403)
         cur = conn.execute(
             'INSERT INTO submissions(user_id,problem_id,contest_id,assignment_id,lang,code,status,created_at) '
             "VALUES(?,?,?,?,?,?,'PD',?)",
@@ -751,9 +793,12 @@ def assignment_brief(conn, a, user):
             "SELECT COUNT(DISTINCT problem_id) c FROM submissions WHERE user_id=? AND status='AC' "
             'AND problem_id IN (%s)' % (','.join('?' * len(pids)) or '0'),
             [user['id']] + pids))['c']
+    cids, cnames, everyone = assignment_audience(conn, a)
     return {'id': a['id'], 'title': a['title'], 'description': a['description'],
             'start_at': a['start_at'], 'end_at': a['end_at'], 'reward': a['reward'],
             'status': st, 'problem_count': len(pids), 'solved': solved,
+            'class_ids': cids, 'class_names': cnames,
+            'audience': '全体学生' if everyone else '、'.join(cnames) or '（班级已删除）',
             'visible': a['visible'], 'done': bool(pids) and solved >= len(pids)}
 
 
@@ -761,8 +806,7 @@ def assignment_brief(conn, a, user):
 def api_assignments(req):
     with db.get_conn() as conn:
         items = db.rows(conn.execute('SELECT * FROM assignments ORDER BY end_at DESC'))
-        if not (req.user and req.user['role'] == 'admin'):
-            items = [a for a in items if a['visible']]
+        items = [a for a in items if can_see_assignment(conn, a, req.user)]
         return [assignment_brief(conn, a, req.user) for a in items]
 
 
@@ -773,7 +817,7 @@ def api_assignment_detail(req):
         a = db.one(conn.execute('SELECT * FROM assignments WHERE id=?', (aid,)))
         need(a, '作业不存在', 404)
         is_admin = req.user and req.user['role'] == 'admin'
-        need(a['visible'] or is_admin, '作业不存在', 404)
+        need(can_see_assignment(conn, a, req.user), '这份作业没有下发给你的班级', 403)
         data = assignment_brief(conn, a, req.user)
         probs = db.rows(conn.execute(
             'SELECT ap.problem_id, ap.score, p.title, p.difficulty FROM assignment_problems ap '
@@ -788,7 +832,13 @@ def api_assignment_detail(req):
                     mine[r['problem_id']] = {'status': r['status'], 'score': r['score']}
         data['problems'] = [dict(p, my=mine.get(p['problem_id'])) for p in probs]
         if is_admin:
-            users = db.rows(conn.execute("SELECT id,display_name,username,points FROM users WHERE status='active' ORDER BY id"))
+            cids = data['class_ids']
+            sql = "SELECT id,display_name,username,points FROM users WHERE status='active' AND role='user'"
+            params = []
+            if cids:
+                sql += ' AND id IN (SELECT user_id FROM class_members WHERE class_id IN (%s))' % ','.join('?' * len(cids))
+                params = cids
+            users = db.rows(conn.execute(sql + ' ORDER BY username', params))
             pids = [p['problem_id'] for p in probs]
             prog = []
             for u in users:
@@ -803,6 +853,302 @@ def api_assignment_detail(req):
                 prog.append(row)
             data['progress'] = prog
         return data
+
+
+# =====================================================================
+# 班级分组
+# =====================================================================
+@route('GET', r'/api/classes')
+def api_classes(req):
+    with db.get_conn() as conn:
+        items = db.rows(conn.execute('SELECT * FROM classes ORDER BY id'))
+        for c in items:
+            c['member_count'] = db.one(conn.execute(
+                'SELECT COUNT(*) c FROM class_members WHERE class_id=?', (c['id'],)))['c']
+        if req.user and req.user['role'] == 'admin':
+            return items
+        mine = class_ids_of_user(conn, req.user['id']) if req.user else set()
+        return [c for c in items if c['id'] in mine]
+
+
+@route('GET', r'/api/admin/classes/(\d+)', auth='admin')
+def api_admin_class_get(req):
+    cid = int(req.params[0])
+    with db.get_conn() as conn:
+        c = db.one(conn.execute('SELECT * FROM classes WHERE id=?', (cid,)))
+        need(c, '班级不存在', 404)
+        c['members'] = db.rows(conn.execute(
+            'SELECT u.id,u.username,u.display_name,u.status,u.points FROM class_members m '
+            'JOIN users u ON u.id=m.user_id WHERE m.class_id=? ORDER BY u.username', (cid,)))
+        return c
+
+
+@route('POST', r'/api/admin/classes', auth='admin')
+def api_admin_class_create(req):
+    name = (req.body.get('name') or '').strip()
+    need(1 <= len(name) <= 30, '班级名称需为 1-30 字')
+    with db.get_conn() as conn:
+        need(not db.one(conn.execute('SELECT id FROM classes WHERE name=?', (name,))), '同名班级已存在')
+        cur = conn.execute('INSERT INTO classes(name,description,created_at) VALUES(?,?,?)',
+                           (name, (req.body.get('description') or '').strip()[:200], db.now_str()))
+        return {'id': cur.lastrowid}
+
+
+@route('PUT', r'/api/admin/classes/(\d+)', auth='admin')
+def api_admin_class_update(req):
+    cid = int(req.params[0])
+    name = (req.body.get('name') or '').strip()
+    need(1 <= len(name) <= 30, '班级名称需为 1-30 字')
+    with db.get_conn() as conn:
+        need(db.one(conn.execute('SELECT id FROM classes WHERE id=?', (cid,))), '班级不存在', 404)
+        dup = db.one(conn.execute('SELECT id FROM classes WHERE name=? AND id<>?', (name, cid)))
+        need(not dup, '同名班级已存在')
+        conn.execute('UPDATE classes SET name=?, description=? WHERE id=?',
+                     (name, (req.body.get('description') or '').strip()[:200], cid))
+        return {'ok': True}
+
+
+@route('DELETE', r'/api/admin/classes/(\d+)', auth='admin')
+def api_admin_class_delete(req):
+    cid = int(req.params[0])
+    with db.get_conn() as conn:
+        conn.execute('DELETE FROM class_members WHERE class_id=?', (cid,))
+        conn.execute('DELETE FROM classes WHERE id=?', (cid,))
+        # 作业里引用的这个班一并摘掉
+        for a in db.rows(conn.execute('SELECT id,class_ids FROM assignments')):
+            ids = [int(x) for x in jl(a['class_ids'], []) if str(x).isdigit()]
+            if cid in ids:
+                conn.execute('UPDATE assignments SET class_ids=? WHERE id=?',
+                             (json.dumps([i for i in ids if i != cid]), a['id']))
+        return {'ok': True}
+
+
+@route('POST', r'/api/admin/classes/(\d+)/members', auth='admin')
+def api_admin_class_members(req):
+    cid = int(req.params[0])
+    mode = req.body.get('mode') or 'set'
+    raw = req.body.get('user_ids') or []
+    need(isinstance(raw, list), 'user_ids 需为数组')
+    ids = set()
+    for x in raw[:2000]:
+        try:
+            ids.add(int(x))
+        except (TypeError, ValueError):
+            continue
+    with db.get_conn() as conn:
+        need(db.one(conn.execute('SELECT id FROM classes WHERE id=?', (cid,))), '班级不存在', 404)
+        current = {r['user_id'] for r in conn.execute(
+            'SELECT user_id FROM class_members WHERE class_id=?', (cid,))}
+        if mode == 'add':
+            target = current | ids
+        elif mode == 'remove':
+            target = current - ids
+        else:
+            target = ids
+        if target:
+            marks = ','.join('?' * len(target))
+            valid = {r['id'] for r in conn.execute(
+                "SELECT id FROM users WHERE role='user' AND id IN (%s)" % marks, list(target))}
+        else:
+            valid = set()
+        conn.execute('DELETE FROM class_members WHERE class_id=?', (cid,))
+        for uid in valid:
+            conn.execute('INSERT INTO class_members(class_id,user_id,created_at) VALUES(?,?,?)',
+                         (cid, uid, db.now_str()))
+        return {'count': len(valid), 'added': len(valid - current), 'removed': len(current - valid)}
+
+
+# =====================================================================
+# 讨论区 / 题解
+# =====================================================================
+POST_SELECT = (
+    'SELECT p.*, u.username, u.display_name, u.role, pr.title AS problem_title, pr.difficulty, '
+    '(SELECT COUNT(*) FROM posts r WHERE r.reply_to=p.id) reply_count, '
+    '(SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id) like_count '
+    'FROM posts p JOIN users u ON u.id=p.user_id '
+    'LEFT JOIN problems pr ON pr.id=p.problem_id ')
+
+
+def _excerpt(text, n=260):
+    """列表摘要：去掉 Markdown 记号与代码块，避免卡片里出现一堆反引号。"""
+    t = re.sub(r'```[\s\S]*?```', ' ', text or '')
+    t = re.sub(r'`([^`]*)`', r'\1', t)
+    t = re.sub(r'!\[[^\]]*\]\([^)]*\)', ' ', t)
+    t = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', t)
+    t = re.sub(r'[*_>#~]', '', t)
+    t = re.sub(r'\$([^$]*)\$', r'\1', t)
+    t = re.sub(r'\s+', ' ', t).strip()
+    return (t[:n] + '…') if len(t) > n else t
+
+
+def post_item(r, my_like=False, full=False):
+    d = {
+        'id': r['id'], 'problem_id': r['problem_id'], 'problem_title': r.get('problem_title') or '',
+        'difficulty': r.get('difficulty') or '', 'kind': r['kind'], 'title': r['title'],
+        'reply_to': r['reply_to'], 'pinned': r['pinned'], 'likes': r['like_count'],
+        'my_like': bool(my_like), 'reply_count': r['reply_count'],
+        'created_at': r['created_at'], 'updated_at': r.get('updated_at'),
+        'user': {'id': r['user_id'], 'display_name': r['display_name'],
+                 'username': r['username'], 'role': r['role']},
+    }
+    if full:
+        d['content'] = r['content']
+    else:
+        d['excerpt'] = _excerpt(r['content'])
+    return d
+
+
+def liked_set(conn, ids, uid):
+    if not uid or not ids:
+        return set()
+    marks = ','.join('?' * len(ids))
+    return {r['post_id'] for r in conn.execute(
+        'SELECT post_id FROM post_likes WHERE user_id=? AND post_id IN (%s)' % marks,
+        [uid] + list(ids))}
+
+
+@route('GET', r'/api/posts')
+def api_posts(req):
+    q = req.query
+    page = max(1, int(q.get('page') or 1))
+    size = min(60, max(1, int(q.get('page_size') or 20)))
+    where, params = ['p.reply_to=0'], []
+    pid_filter = 0
+    if q.get('problem_id'):
+        pid_filter = int(q['problem_id'])
+        where.append('p.problem_id=?')
+        params.append(pid_filter)
+    if q.get('kind') in ('solution', 'comment'):
+        where.append('p.kind=?')
+        params.append(q['kind'])
+    kw = (q.get('keyword') or '').strip()
+    if kw:
+        where.append('(p.title LIKE ? OR p.content LIKE ?)')
+        params += ['%' + kw + '%'] * 2
+    if q.get('user_id'):
+        where.append('p.user_id=?')
+        params.append(int(q['user_id']))
+    sql_where = 'WHERE ' + ' AND '.join(where)
+    with db.get_conn() as conn:
+        if pid_filter:
+            p = db.one(conn.execute('SELECT * FROM problems WHERE id=?', (pid_filter,)))
+            need(p, '题目不存在', 404)
+            check_problem_access(conn, p, req.user)
+        total = db.one(conn.execute('SELECT COUNT(*) c FROM posts p ' + sql_where, params))['c']
+        items = db.rows(conn.execute(
+            POST_SELECT + sql_where + ' ORDER BY p.pinned DESC, p.id DESC LIMIT ? OFFSET ?',
+            params + [size, (page - 1) * size]))
+        likes = liked_set(conn, [r['id'] for r in items], req.user['id'] if req.user else 0)
+        stats = {
+            'total': db.one(conn.execute('SELECT COUNT(*) c FROM posts WHERE reply_to=0'))['c'],
+            'solutions': db.one(conn.execute(
+                "SELECT COUNT(*) c FROM posts WHERE reply_to=0 AND kind='solution'"))['c'],
+            'today': db.one(conn.execute(
+                'SELECT COUNT(*) c FROM posts WHERE created_at >= ?',
+                (db.now_str(time.time() - 86400),)))['c'],
+        }
+        return {'total': total, 'page': page, 'page_size': size, 'stats': stats,
+                'items': [post_item(r, r['id'] in likes) for r in items]}
+
+
+@route('GET', r'/api/posts/(\d+)')
+def api_post_detail(req):
+    pid = int(req.params[0])
+    with db.get_conn() as conn:
+        r = db.one(conn.execute(POST_SELECT + 'WHERE p.id=?', (pid,)))
+        need(r, '帖子不存在', 404)
+        likes = liked_set(conn, [pid], req.user['id'] if req.user else 0)
+        data = post_item(r, pid in likes, full=True)
+        replies = db.rows(conn.execute(
+            POST_SELECT + 'WHERE p.reply_to=? ORDER BY p.id ASC', (pid,)))
+        rlikes = liked_set(conn, [x['id'] for x in replies], req.user['id'] if req.user else 0)
+        data['replies'] = [post_item(x, x['id'] in rlikes, full=True) for x in replies]
+        if data['problem_id']:
+            p = db.one(conn.execute('SELECT id,title,difficulty,visible,contest_only FROM problems WHERE id=?',
+                                    (data['problem_id'],)))
+            data['problem'] = {'id': p['id'], 'title': p['title'], 'difficulty': p['difficulty']} if p else None
+        return data
+
+
+@route('POST', r'/api/posts', auth='user')
+def api_post_create(req):
+    b = req.body
+    kind = 'solution' if b.get('kind') == 'solution' else 'comment'
+    title = (b.get('title') or '').strip()[:80]
+    content = (b.get('content') or '').strip()
+    need(2 <= len(content) <= 20000, '内容长度需为 2-20000 字')
+    try:
+        pid = int(b.get('problem_id') or 0)
+        reply_to = int(b.get('reply_to') or 0)
+    except (TypeError, ValueError):
+        raise ApiError('参数不正确')
+    with db.get_conn() as conn:
+        if reply_to:
+            parent = db.one(conn.execute('SELECT * FROM posts WHERE id=?', (reply_to,)))
+            need(parent, '要回复的帖子不存在', 404)
+            need(not parent['reply_to'], '只能回复主帖')
+            pid = parent['problem_id']
+            kind, title = 'comment', ''
+        if pid:
+            p = db.one(conn.execute('SELECT * FROM problems WHERE id=?', (pid,)))
+            need(p, '题目不存在', 404)
+            check_problem_access(conn, p, req.user)
+        else:
+            need(kind != 'solution', '题解必须挂在具体题目下')
+        if kind == 'solution' and not title:
+            title = (content.split('\n')[0] or '题解')[:40]
+        cur = conn.execute(
+            'INSERT INTO posts(problem_id,user_id,kind,title,content,reply_to,pinned,likes,created_at) '
+            'VALUES(?,?,?,?,?,?,0,0,?)',
+            (pid, req.user['id'], kind, title, content, reply_to, db.now_str()))
+        return {'id': cur.lastrowid, 'reply_to': reply_to}
+
+
+@route('DELETE', r'/api/posts/(\d+)', auth='user')
+def api_post_delete(req):
+    pid = int(req.params[0])
+    with db.get_conn() as conn:
+        r = db.one(conn.execute('SELECT * FROM posts WHERE id=?', (pid,)))
+        need(r, '帖子不存在', 404)
+        need(r['user_id'] == req.user['id'] or req.user['role'] == 'admin', '只能删除自己发的帖子', 403)
+        if r['reply_to'] == 0:
+            kids = [x['id'] for x in conn.execute('SELECT id FROM posts WHERE reply_to=?', (pid,))]
+            for kid in kids:
+                conn.execute('DELETE FROM post_likes WHERE post_id=?', (kid,))
+            conn.execute('DELETE FROM posts WHERE reply_to=?', (pid,))
+        conn.execute('DELETE FROM post_likes WHERE post_id=?', (pid,))
+        conn.execute('DELETE FROM posts WHERE id=?', (pid,))
+        return {'ok': True}
+
+
+@route('POST', r'/api/posts/(\d+)/like', auth='user')
+def api_post_like(req):
+    pid = int(req.params[0])
+    with db.get_conn() as conn:
+        need(db.one(conn.execute('SELECT id FROM posts WHERE id=?', (pid,))), '帖子不存在', 404)
+        hit = db.one(conn.execute('SELECT id FROM post_likes WHERE post_id=? AND user_id=?',
+                                  (pid, req.user['id'])))
+        if hit:
+            conn.execute('DELETE FROM post_likes WHERE id=?', (hit['id'],))
+            liked = False
+        else:
+            conn.execute('INSERT INTO post_likes(post_id,user_id,created_at) VALUES(?,?,?)',
+                         (pid, req.user['id'], db.now_str()))
+            liked = True
+        cnt = db.one(conn.execute('SELECT COUNT(*) c FROM post_likes WHERE post_id=?', (pid,)))['c']
+        conn.execute('UPDATE posts SET likes=? WHERE id=?', (cnt, pid))
+        return {'liked': liked, 'likes': cnt}
+
+
+@route('POST', r'/api/admin/posts/(\d+)/pin', auth='admin')
+def api_admin_post_pin(req):
+    pid = int(req.params[0])
+    with db.get_conn() as conn:
+        r = db.one(conn.execute('SELECT id,pinned FROM posts WHERE id=?', (pid,)))
+        need(r, '帖子不存在', 404)
+        pin = 0 if r['pinned'] else 1
+        conn.execute('UPDATE posts SET pinned=? WHERE id=?', (pin, pid))
+        return {'pinned': pin}
 
 
 # =====================================================================
@@ -972,6 +1318,8 @@ def api_admin_overview(req):
                 (db.now_str(time.time() - 86400),)))['c'],
             'contests': db.one(conn.execute('SELECT COUNT(*) c FROM contests'))['c'],
             'assignments': db.one(conn.execute('SELECT COUNT(*) c FROM assignments'))['c'],
+            'classes': db.one(conn.execute('SELECT COUNT(*) c FROM classes'))['c'],
+            'posts': db.one(conn.execute('SELECT COUNT(*) c FROM posts WHERE reply_to=0'))['c'],
             'pending_redemptions': db.one(conn.execute(
                 "SELECT COUNT(*) c FROM redemptions WHERE status='pending'"))['c'],
         }
@@ -1075,16 +1423,105 @@ def api_admin_problem_delete(req):
 @route('GET', r'/api/admin/users', auth='admin')
 def api_admin_users(req):
     kw = (req.query.get('keyword') or '').strip()
-    where, params = '', []
+    where, params = [], []
     if kw:
-        where = 'WHERE username LIKE ? OR display_name LIKE ?'
-        params = ['%' + kw + '%'] * 2
+        where.append('(username LIKE ? OR display_name LIKE ?)')
+        params += ['%' + kw + '%'] * 2
+    class_id = req.query.get('class_id')
+    if class_id:
+        try:
+            cid = int(class_id)
+        except ValueError:
+            cid = 0
+        if cid:
+            where.append('id IN (SELECT user_id FROM class_members WHERE class_id=?)')
+            params.append(cid)
+    sql_where = ('WHERE ' + ' AND '.join(where)) if where else ''
     with db.get_conn() as conn:
-        items = db.rows(conn.execute('SELECT * FROM users ' + where +
+        names = class_name_map(conn)
+        member_of = {}
+        for r in conn.execute('SELECT user_id, class_id FROM class_members'):
+            member_of.setdefault(r['user_id'], []).append(names.get(r['class_id'], ''))
+        items = db.rows(conn.execute('SELECT * FROM users ' + sql_where +
                                      " ORDER BY (status='pending') DESC, id ASC", params))
-        return [dict(public_user(u), solved=db.one(conn.execute(
-            "SELECT COUNT(DISTINCT problem_id) c FROM submissions WHERE user_id=? AND status='AC'",
-            (u['id'],)))['c']) for u in items]
+        out = []
+        for u in items:
+            d = dict(public_user(u), solved=db.one(conn.execute(
+                "SELECT COUNT(DISTINCT problem_id) c FROM submissions WHERE user_id=? AND status='AC'",
+                (u['id'],)))['c'])
+            d['classes'] = [n for n in member_of.get(u['id'], []) if n]
+            out.append(d)
+        return out
+
+
+def delete_users(conn, ids, actor_id=None):
+    """批量删除用户并清理其关联数据（管理员账号永不被删）。返回实际删除数。"""
+    ids = [i for i in ids if i and i != actor_id]
+    if not ids:
+        return 0
+    marks = ','.join('?' * len(ids))
+    targets = [r['id'] for r in conn.execute(
+        "SELECT id FROM users WHERE id IN (%s) AND role<>'admin'" % marks, ids)]
+    if not targets:
+        return 0
+    marks = ','.join('?' * len(targets))
+    conn.execute('DELETE FROM post_likes WHERE user_id IN (%s)' % marks, targets)
+    conn.execute('DELETE FROM post_likes WHERE post_id IN '
+                 '(SELECT id FROM posts WHERE user_id IN (%s))' % marks, targets)
+    conn.execute('DELETE FROM posts WHERE user_id IN (%s)' % marks, targets)
+    conn.execute('DELETE FROM class_members WHERE user_id IN (%s)' % marks, targets)
+    conn.execute('DELETE FROM contest_users WHERE user_id IN (%s)' % marks, targets)
+    conn.execute('DELETE FROM submissions WHERE user_id IN (%s)' % marks, targets)
+    conn.execute('DELETE FROM points_log WHERE user_id IN (%s)' % marks, targets)
+    conn.execute('DELETE FROM redemptions WHERE user_id IN (%s)' % marks, targets)
+    conn.execute('DELETE FROM sessions WHERE user_id IN (%s)' % marks, targets)
+    conn.execute('DELETE FROM users WHERE id IN (%s)' % marks, targets)
+    return len(targets)
+
+
+@route('POST', r'/api/admin/users/bulk', auth='admin')
+def api_admin_users_bulk(req):
+    action = req.body.get('action') or ''
+    raw = req.body.get('ids') or []
+    need(isinstance(raw, list), 'ids 需为数组')
+    ids = []
+    for x in raw[:2000]:
+        try:
+            ids.append(int(x))
+        except (TypeError, ValueError):
+            continue
+    need(ids, '请先选择用户')
+    if action == 'delete':
+        with db.get_conn() as conn:
+            n = delete_users(conn, ids, req.user['id'])
+        return {'affected': n, 'message': '已删除 %d 个账号（管理员与当前账号已自动跳过）' % n}
+    if action in ('reset_password', 'ban', 'unban', 'approve'):
+        with db.get_conn() as conn:
+            marks = ','.join('?' * len(ids))
+            if action == 'reset_password':
+                pw = req.body.get('password') or '123456'
+                need(len(pw) >= 6, '密码至少 6 位')
+                hashed = db.hash_password(pw)
+                cur = conn.execute(
+                    "UPDATE users SET password=? WHERE id IN (%s) AND role<>'admin'" % marks, [hashed] + ids)
+                conn.execute('DELETE FROM sessions WHERE user_id IN (%s)' % marks, ids)
+                return {'affected': cur.rowcount,
+                        'message': '已重置 %d 个账号的密码为 %s' % (cur.rowcount, pw)}
+            if action == 'ban':
+                cur = conn.execute(
+                    "UPDATE users SET status='banned' WHERE id IN (%s) AND role<>'admin' AND id<>?" % marks,
+                    ids + [req.user['id']])
+                conn.execute('DELETE FROM sessions WHERE user_id IN (%s)' % marks, ids)
+                return {'affected': cur.rowcount, 'message': '已封禁 %d 个账号' % cur.rowcount}
+            if action == 'unban':
+                cur = conn.execute(
+                    "UPDATE users SET status='active' WHERE id IN (%s) AND role<>'admin'" % marks, ids)
+                return {'affected': cur.rowcount, 'message': '已启用 %d 个账号' % cur.rowcount}
+            if action == 'approve':
+                cur = conn.execute(
+                    "UPDATE users SET status='active' WHERE id IN (%s) AND status='pending'" % marks, ids)
+                return {'affected': cur.rowcount, 'message': '已通过 %d 个注册申请' % cur.rowcount}
+    raise ApiError('未知的批量操作')
 
 
 @route('POST', r'/api/admin/users/(\d+)', auth='admin')
@@ -1098,7 +1535,7 @@ def api_admin_user_action(req):
             conn.execute("UPDATE users SET status='active' WHERE id=?", (uid,))
         elif action == 'reject':
             need(u['role'] != 'admin', '不能删除管理员')
-            conn.execute('DELETE FROM users WHERE id=?', (uid,))
+            delete_users(conn, [uid])
         elif action == 'ban':
             need(u['role'] != 'admin', '不能封禁管理员')
             conn.execute("UPDATE users SET status='banned' WHERE id=?", (uid,))
@@ -1166,6 +1603,13 @@ def _cell(row, idx):
     if idx is None or idx >= len(row):
         return ''
     return str(row[idx]).replace('\u200b', '').replace('\ufeff', '').strip()
+
+
+def _raw_cell(row, idx):
+    """测试数据用：保留换行和行尾空格，只清掉不可见占位符。"""
+    if idx is None or idx >= len(row):
+        return ''
+    return str(row[idx]).replace('\u200b', '').replace('\ufeff', '')
 
 
 def _template_xlsx():
@@ -1322,6 +1766,267 @@ def api_admin_users_import(req):
             'issues': issues[:300], 'issue_count': len(issues)}
 
 
+# =====================================================================
+# 题目批量导入（Excel 多工作表）
+# =====================================================================
+PROBLEM_IMPORT_MAX = 300
+PROBLEM_MAIN_COLS = ('序号', '标题', '难度', '标签', '时间限制(ms)', '内存限制(MB)', '来源',
+                     '题面', '输入格式', '输出格式', '提示', '样例输入', '样例输出', '公开')
+PROBLEM_CASE_COLS = ('序号', '输入', '输出')
+
+_PROBLEM_HEADER_ALIASES = {
+    'no': ('序号', '编号', '题号', 'no', 'index', 'id'),
+    'title': ('标题', '题目', '题目名称', '名称', 'title', 'name'),
+    'difficulty': ('难度', '难度等级', 'difficulty', 'level'),
+    'tags': ('标签', '知识点', '算法标签', 'tags', 'tag'),
+    'time_limit': ('时间限制ms', '时间限制', '时限', 'time_limit', 'timelimit'),
+    'memory_limit': ('内存限制mb', '内存限制', '内存', 'memory_limit', 'memory'),
+    'source': ('来源', '出处', 'source'),
+    'description': ('题面', '题目描述', '描述', '正文', 'description', 'content'),
+    'input_desc': ('输入格式', '输入描述', '输入说明', 'input', 'input_desc'),
+    'output_desc': ('输出格式', '输出描述', '输出说明', 'output', 'output_desc'),
+    'hint': ('提示', '说明', 'hint', 'note'),
+    'sample_in': ('样例输入', '样例1输入', '样例一输入', 'sample_input', 'samplein'),
+    'sample_out': ('样例输出', '样例1输出', '样例一输出', 'sample_output', 'sampleout'),
+    'visible': ('公开', '可见', '是否公开', 'visible'),
+}
+
+_CASE_HEADER_ALIASES = {
+    'no': ('序号', '编号', '题号', 'no', 'index', 'id'),
+    'title': ('标题', '题目', '题目名称', 'title', 'name'),
+    'input': ('输入', '输入数据', '测试输入', 'input', 'stdin'),
+    'output': ('输出', '输出数据', '期望输出', '标准输出', 'answer', 'output', 'stdout'),
+}
+
+_PROBLEM_LOOKUP = {}
+for _f, _al in _PROBLEM_HEADER_ALIASES.items():
+    for _a in _al:
+        _PROBLEM_LOOKUP[_norm_key(_a)] = _f
+_CASE_LOOKUP = {}
+for _f, _al in _CASE_HEADER_ALIASES.items():
+    for _a in _al:
+        _CASE_LOOKUP[_norm_key(_a)] = _f
+
+
+def _map_header_by(row, lookup):
+    mapping = {}
+    for idx, cell in enumerate(row):
+        field = lookup.get(_norm_key(cell))
+        if field and field not in mapping:
+            mapping[field] = idx
+    return mapping
+
+
+def _truthy(text, default=True):
+    t = (text or '').strip().lower()
+    if not t:
+        return default
+    return t in ('1', '是', '公开', 'true', 'yes', 'y', 'ok', '√', '可见')
+
+
+def _problem_template_xlsx():
+    main_rows = [list(PROBLEM_MAIN_COLS),
+                 [1, '两数之和', '入门', '模拟/数学', 1000, 256, '课堂练习',
+                  '输入两个整数 $a$ 和 $b$，输出它们的和。', '一行两个整数，用空格隔开。', '一个整数。',
+                  '直接 print 结果即可。', '1 2', '3', '是'],
+                 [2, '三个数的最大值', '普及-', '枚举/数学', 1000, 256, '课堂练习',
+                  '输入三个整数，输出其中最大的一个。', '一行三个整数。', '一个整数。', '', '3 9 2', '9', '是']]
+    case_rows = [list(PROBLEM_CASE_COLS),
+                 [1, '1 2', '3'], [1, '10 20', '30'], [1, '-5 8', '3'],
+                 [2, '3 9 2', '9'], [2, '-1 -7 -3', '-1']]
+    guide = [
+        ['工作表', '怎么填'],
+        ['题目列表', '一行一道题。「序号」用来和「测试数据」表对应，可以自己编号（1、2、3…）'],
+        ['', '标题必填；难度必须是：入门 / 普及- / 普及/提高- / 普及+/提高 / 提高+/省选- / 省选/NOI- / NOI/NOI+'],
+        ['', '标签用顿号、逗号或斜杠分隔，例如：模拟/字符串/排序；最多 8 个'],
+        ['', '时间限制填毫秒（1000 表示 1 秒），内存限制填 MB；留空按 1000ms / 256MB'],
+        ['', '题面、输入格式、输出格式、提示都支持 Markdown 和 $公式$'],
+        ['', '样例只填一组即可（样例输入 / 样例输出），学生看到的就是这一组'],
+        ['', '公开填「是」或「否」；填否的题目不会出现在题库里'],
+        ['测试数据', '一行一个测试点。「序号」填题目列表里的序号，同一个序号可以有多行'],
+        ['', '输入/输出会原样作为判题数据，注意保留换行；比较时会忽略行尾空格和末尾空行'],
+        ['', '一道题建议 5~10 个测试点；没有测试点的题目学生无法评测'],
+        ['注意事项', '不要改动两个工作表的表头文字，也不要删除「题目列表」第 1 行'],
+        ['', '单次最多导入 %d 道题、2000 行测试数据；有问题行会在导入结果里按行号列出' % PROBLEM_IMPORT_MAX],
+        ['', 'CSV 只能导入题目信息（第一张表），测试数据请用 .xlsx'],
+    ]
+    return xlsx.build_xlsx([
+        {'name': '题目列表', 'rows': main_rows,
+         'widths': [7, 22, 12, 18, 14, 14, 12, 46, 26, 22, 24, 18, 18, 8]},
+        {'name': '测试数据', 'rows': case_rows, 'widths': [8, 40, 40]},
+        {'name': '填写说明', 'rows': guide, 'widths': [16, 100],
+         'note_rows': list(range(2, len(guide) + 1))},
+    ])
+
+
+@route('GET', r'/api/admin/problems/template', auth='admin')
+def api_admin_problem_template(req):
+    return RawResponse(_problem_template_xlsx(),
+                       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', {
+                           'Content-Disposition': 'attachment; filename="problems_template.xlsx"'})
+
+
+@route('POST', r'/api/admin/problems/import', auth='admin')
+def api_admin_problems_import(req):
+    f = (req.files or {}).get('file')
+    need(f is not None, '请选择要导入的表格文件')
+    data = f.get('content') or b''
+    need(data, '文件是空的')
+    need(len(data) <= 16 * 1024 * 1024, '文件不能超过 16MB')
+    try:
+        sheets = xlsx.read_sheets(data)
+    except Exception:
+        traceback.print_exc()
+        raise ApiError('无法解析这个文件，请使用「下载模板」得到的 .xlsx 或 .csv')
+    need(sheets, '表格里没有读到内容')
+
+    def find_sheet(keywords):
+        for sh in sheets:
+            name = sh['name'] or ''
+            if any(k in name for k in keywords):
+                return sh
+        return None
+
+    main = find_sheet(['题目', '题面', 'problem']) or sheets[0]
+    case_sheet = find_sheet(['测试', '数据', 'case', 'test'])
+    if case_sheet is main:
+        case_sheet = sheets[1] if len(sheets) > 1 else None
+
+    rows = main['rows']
+    header, first = None, 0
+    for i, row in enumerate(rows[:10]):
+        m = _map_header_by(row, _PROBLEM_LOOKUP)
+        if 'title' in m:
+            header, first = m, i + 1
+            break
+    need(header is not None, '没有找到「标题」列：请用「下载模板」得到的表格，并保留表头')
+    body = rows[first:]
+    need(len(body) <= PROBLEM_IMPORT_MAX,
+         '单次最多导入 %d 道题，请拆分文件后分批导入' % PROBLEM_IMPORT_MAX)
+
+    on_dup = 'create' if req.body.get('on_duplicate') == 'create' else 'skip'
+    created = skipped = 0
+    issues = []
+    pid_by_no, pid_by_title = {}, {}
+    created_pids = set()
+    warned_case_pids = set()
+    with db.get_conn() as conn:
+        for offset, row in enumerate(body):
+            line = first + offset + 1
+            title = _cell(row, header.get('title'))[:80]
+            if not title:
+                if any(_cell(row, i) for i in header.values()):
+                    issues.append({'row': line, 'title': '', 'kind': 'error', 'reason': '标题为空'})
+                continue
+            if len(title) < 1:
+                issues.append({'row': line, 'title': title, 'kind': 'error', 'reason': '标题为空'})
+                continue
+
+            diff = _cell(row, header.get('difficulty')) or '入门'
+            if diff not in db.DIFFICULTIES:
+                issues.append({'row': line, 'title': title, 'kind': 'warn',
+                               'reason': '难度「%s」不认识，已按「入门」处理' % diff})
+                diff = '入门'
+            raw_tags = _cell(row, header.get('tags'))
+            tags = [t for t in re.split(r'[,，、;；/\s]+', raw_tags) if t][:8]
+            try:
+                tlimit = int(float(_cell(row, header.get('time_limit')) or 1000))
+            except ValueError:
+                tlimit = 1000
+            try:
+                mlimit = int(float(_cell(row, header.get('memory_limit')) or 256))
+            except ValueError:
+                mlimit = 256
+            tlimit = max(100, min(20000, tlimit))
+            mlimit = max(16, min(1024, mlimit))
+            sample_in = _cell(row, header.get('sample_in'))
+            sample_out = _cell(row, header.get('sample_out'))
+            samples = [{'input': sample_in, 'output': sample_out}] if (sample_in or sample_out) else []
+            visible = 1 if _truthy(_cell(row, header.get('visible')), True) else 0
+
+            exist = db.one(conn.execute('SELECT id FROM problems WHERE title=?', (title,)))
+            if exist and on_dup == 'skip':
+                skipped += 1
+                issues.append({'row': line, 'title': title, 'kind': 'skip',
+                               'reason': '已有同名题目，已跳过（可选择「仍然新建」）'})
+                pid_by_no[_cell(row, header.get('no')) or str(offset + 1)] = exist['id']
+                pid_by_title[title] = exist['id']
+                continue
+
+            cur = conn.execute(
+                'INSERT INTO problems(title,difficulty,tags,description,input_desc,output_desc,samples,'
+                'hint,source,time_limit,memory_limit,visible,contest_only,created_by,created_at) '
+                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)',
+                (title, diff, json.dumps(tags, ensure_ascii=False),
+                 _cell(row, header.get('description')), _cell(row, header.get('input_desc')),
+                 _cell(row, header.get('output_desc')), json.dumps(samples, ensure_ascii=False),
+                 _cell(row, header.get('hint')), _cell(row, header.get('source'))[:40],
+                 tlimit, mlimit, visible, req.user['id'], db.now_str()))
+            pid = cur.lastrowid
+            created += 1
+            created_pids.add(pid)
+            pid_by_no[_cell(row, header.get('no')) or str(offset + 1)] = pid
+            pid_by_title[title] = pid
+
+        case_count = 0
+        if case_sheet and case_sheet['rows']:
+            crows = case_sheet['rows']
+            chead, cfirst = None, 0
+            for i, row in enumerate(crows[:10]):
+                m = _map_header_by(row, _CASE_LOOKUP)
+                if 'input' in m or 'output' in m:
+                    chead, cfirst = m, i + 1
+                    break
+            if chead is None:
+                issues.append({'row': 1, 'title': '', 'kind': 'warn',
+                               'reason': '「%s」工作表没有识别到输入/输出列，测试数据未导入' % case_sheet['name']})
+            else:
+                ordin = {}
+                for offset, row in enumerate(crows[cfirst:cfirst + 2000]):
+                    line = cfirst + offset + 1
+                    ref = _cell(row, chead.get('no'))
+                    tname = _cell(row, chead.get('title'))
+                    pid = pid_by_no.get(ref) or pid_by_title.get(tname)
+                    if not pid and not ref and not tname and len(pid_by_no) == 1:
+                        pid = list(pid_by_no.values())[0]
+                    if not pid:
+                        if any(_cell(row, i) for i in chead.values()):
+                            issues.append({'row': line, 'title': ref or tname, 'kind': 'error',
+                                           'reason': '测试数据找不到对应题目（序号或标题对不上）'})
+                        continue
+                    if pid not in created_pids:
+                        # 题目被跳过/已存在：测试数据不再追加，避免重复污染原题数据
+                        if pid not in warned_case_pids:
+                            warned_case_pids.add(pid)
+                            issues.append({'row': line, 'title': ref or tname, 'kind': 'skip',
+                                           'reason': '题目已存在被跳过，该题测试数据未导入'})
+                        continue
+                    tin = _raw_cell(row, chead.get('input'))
+                    tout = _raw_cell(row, chead.get('output'))
+                    if not tin and not tout:
+                        continue
+                    idx = ordin.get(pid, 0)
+                    ordin[pid] = idx + 1
+                    conn.execute('INSERT INTO testcases(problem_id,input,output,ordinal) VALUES(?,?,?,?)',
+                                 (pid, tin, tout, idx))
+                    case_count += 1
+
+        if not created and not skipped:
+            raise ApiError('没有读到有效的题目行：请保留表头，并至少填写一行的「标题」')
+
+        new_ids = sorted(created_pids)
+        no_case = []
+        if new_ids:
+            for r in conn.execute(
+                    'SELECT id,title FROM problems WHERE id IN (%s) AND NOT EXISTS '
+                    '(SELECT 1 FROM testcases t WHERE t.problem_id=problems.id)'
+                    % ','.join('?' * len(new_ids)), new_ids):
+                no_case.append(r['title'])
+        return {'created': created, 'skipped': skipped, 'testcases': case_count,
+                'total': len(body), 'issues': issues[:300], 'issue_count': len(issues),
+                'no_case': no_case}
+
+
 # ---------- 竞赛
 def _contest_payload(b):
     title = (b.get('title') or '').strip()
@@ -1409,9 +2114,16 @@ def _assign_payload(b):
         end += ':00'
     need(len(start) == 19 and len(end) == 19, '时间格式不正确')
     need(start < end, '截止时间必须晚于开始时间')
+    cids = []
+    for x in (b.get('class_ids') or [])[:50]:
+        try:
+            cids.append(int(x))
+        except (TypeError, ValueError):
+            continue
     return {'title': title, 'description': b.get('description') or '',
             'start_at': start, 'end_at': end,
             'reward': max(0, min(500, int(b.get('reward') or 0))),
+            'class_ids': json.dumps(cids),
             'visible': 1 if b.get('visible', True) else 0}
 
 
@@ -1420,10 +2132,10 @@ def api_admin_assignment_create(req):
     d = _assign_payload(req.body)
     with db.get_conn() as conn:
         cur = conn.execute(
-            'INSERT INTO assignments(title,description,start_at,end_at,reward,visible,created_at) '
-            'VALUES(?,?,?,?,?,?,?)',
+            'INSERT INTO assignments(title,description,start_at,end_at,reward,class_ids,visible,created_at) '
+            'VALUES(?,?,?,?,?,?,?,?)',
             (d['title'], d['description'], d['start_at'], d['end_at'], d['reward'],
-             d['visible'], db.now_str()))
+             d['class_ids'], d['visible'], db.now_str()))
         aid = cur.lastrowid
         _save_assignment_problems(conn, aid, req.body.get('problem_ids') or [])
         return {'id': aid}
@@ -1442,9 +2154,10 @@ def api_admin_assignment_update(req):
     d = _assign_payload(req.body)
     with db.get_conn() as conn:
         need(db.one(conn.execute('SELECT id FROM assignments WHERE id=?', (aid,))), '作业不存在', 404)
-        conn.execute('UPDATE assignments SET title=?,description=?,start_at=?,end_at=?,reward=?,visible=? '
-                     'WHERE id=?', (d['title'], d['description'], d['start_at'], d['end_at'],
-                                    d['reward'], d['visible'], aid))
+        conn.execute('UPDATE assignments SET title=?,description=?,start_at=?,end_at=?,reward=?,class_ids=?,'
+                     'visible=? WHERE id=?',
+                     (d['title'], d['description'], d['start_at'], d['end_at'], d['reward'],
+                      d['class_ids'], d['visible'], aid))
         if 'problem_ids' in req.body:
             _save_assignment_problems(conn, aid, req.body.get('problem_ids') or [])
         return {'ok': True}
@@ -1465,6 +2178,7 @@ def api_admin_assignment_get(req):
     with db.get_conn() as conn:
         a = db.one(conn.execute('SELECT * FROM assignments WHERE id=?', (aid,)))
         need(a, '作业不存在', 404)
+        a['class_ids'] = [int(x) for x in jl(a.get('class_ids'), []) if str(x).isdigit()]
         a['problem_ids'] = [r['problem_id'] for r in conn.execute(
             'SELECT problem_id FROM assignment_problems WHERE assignment_id=? ORDER BY id', (aid,))]
         return a
@@ -1554,6 +2268,281 @@ def api_admin_mall_delete(req):
         return {'ok': True}
 
 
+# ---------- 代码查重
+@route('GET', r'/api/admin/plagiarism', auth='admin')
+def api_admin_plagiarism(req):
+    q = req.query
+    with db.get_conn() as conn:
+        cands = db.rows(conn.execute(
+            'SELECT p.id, p.title, p.difficulty, COUNT(DISTINCT s.user_id) users, COUNT(s.id) subs '
+            'FROM problems p JOIN submissions s ON s.problem_id=p.id '
+            "WHERE s.status NOT IN ('PD','JD') GROUP BY p.id HAVING users >= 2 ORDER BY p.id"))
+        try:
+            default_th = float(db.get_setting(conn, 'plagiarism_threshold', '0.80') or 0.8)
+        except ValueError:
+            default_th = 0.8
+        try:
+            threshold = float(q.get('threshold') or default_th)
+        except ValueError:
+            threshold = default_th
+        threshold = max(0.50, min(0.99, threshold))
+        try:
+            pid = int(q.get('problem_id') or 0)
+        except ValueError:
+            pid = 0
+        if not pid:
+            return {'problems': cands, 'pairs': [], 'students': [], 'scanned': 0,
+                    'threshold': threshold, 'problem': None}
+
+        p = db.one(conn.execute('SELECT id,title,difficulty FROM problems WHERE id=?', (pid,)))
+        need(p, '题目不存在', 404)
+        subs = db.rows(conn.execute(
+            'SELECT s.id,s.user_id,s.status,s.score,s.time_used,s.created_at,s.code, '
+            'u.display_name,u.username FROM submissions s JOIN users u ON u.id=s.user_id '
+            "WHERE s.problem_id=? AND s.status NOT IN ('PD','JD') "
+            "ORDER BY (s.status='AC') DESC, s.score DESC, s.id DESC", (pid,)))
+        chosen, seen = [], set()
+        for s in subs:
+            if s['user_id'] in seen:
+                continue
+            seen.add(s['user_id'])
+            chosen.append(s)
+        truncated = len(chosen) > 60
+        chosen = chosen[:60]
+
+    from collections import Counter
+    items = []
+    for s in chosen:
+        toks = plagiarism.normalize(s['code'])[:4000]
+        items.append({'s': s, 'tokens': toks, 'bag': Counter(toks),
+                      'sig': plagiarism.signature(toks)})
+    pairs = []
+    for i in range(len(items)):
+        a = items[i]
+        for j in range(i + 1, len(items)):
+            b = items[j]
+            la, lb = len(a['tokens']), len(b['tokens'])
+            if not la or not lb:
+                continue
+            inter = sum((a['bag'] & b['bag']).values())
+            if 2.0 * inter / (la + lb) < threshold:
+                continue  # 词频上界都够不着，不必细算
+            sim = plagiarism.similarity(a['tokens'], b['tokens'], floor=threshold)
+            if sim < threshold:
+                continue
+            pairs.append({
+                'similarity': sim,
+                'identical': a['sig'] == b['sig'],
+                'a': _plag_side(a['s']), 'b': _plag_side(b['s']),
+            })
+        if len(pairs) >= 400:
+            break
+    pairs.sort(key=lambda x: -x['similarity'])
+
+    best = {}
+    for pr in pairs:
+        for key in ('a', 'b'):
+            side = pr[key]
+            uid = side['user_id']
+            cur = best.get(uid)
+            if cur is None or pr['similarity'] > cur['max_similarity']:
+                best[uid] = {'user': {'id': uid, 'display_name': side['display_name'],
+                                      'username': side['username']},
+                             'max_similarity': pr['similarity'],
+                             'partner': pr['b' if key == 'a' else 'a']['display_name'],
+                             'count': 0}
+    for pr in pairs:
+        for key in ('a', 'b'):
+            uid = pr[key]['user_id']
+            if uid in best:
+                best[uid]['count'] += 1
+    students = sorted(best.values(), key=lambda x: -x['max_similarity'])
+    return {'problems': cands, 'pairs': pairs[:300], 'students': students,
+            'scanned': len(chosen), 'threshold': round(threshold, 2),
+            'problem': p, 'truncated': truncated,
+            'note': '相似度按「归一化代码记号」计算：改变量名、改常量、改注释都会被识别。'
+                    '短代码（十几行以内）天然容易相似，请结合代码长度与逻辑判断。'}
+
+
+def _plag_side(s):
+    return {'submission_id': s['id'], 'user_id': s['user_id'],
+            'display_name': s['display_name'], 'username': s['username'],
+            'status': s['status'], 'score': s['score'], 'created_at': s['created_at'],
+            'code_len': len(s['code'] or ''), 'code_lines': (s['code'] or '').count('\n') + 1}
+
+
+# ---------- 成绩导出（Excel）
+def _xlsx_response(data, filename):
+    import urllib.parse as up
+    disp = "attachment; filename*=UTF-8''%s" % up.quote(filename)
+    return RawResponse(data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                       {'Content-Disposition': disp})
+
+
+def _classes_of_users(conn):
+    names = class_name_map(conn)
+    out = {}
+    for r in conn.execute('SELECT user_id,class_id FROM class_members'):
+        out.setdefault(r['user_id'], []).append(names.get(r['class_id'], ''))
+    return {k: '、'.join([x for x in v if x]) for k, v in out.items()}
+
+
+def _best_of_user(conn, user_ids, pids):
+    """(user_id, problem_id) -> {'status':..., 'score':..., 'at':...}，AC 优先、分数次之。"""
+    best = {}
+    if not user_ids or not pids:
+        return best
+    um = ','.join('?' * len(user_ids))
+    pm = ','.join('?' * len(pids))
+    for r in conn.execute(
+            'SELECT user_id,problem_id,status,score,created_at FROM submissions '
+            'WHERE user_id IN (%s) AND problem_id IN (%s) ORDER BY id' % (um, pm),
+            list(user_ids) + list(pids)):
+        key = (r['user_id'], r['problem_id'])
+        cur = best.get(key)
+        if cur is None:
+            best[key] = {'status': r['status'], 'score': r['score'], 'at': r['created_at']}
+        else:
+            if r['status'] == 'AC' and cur['status'] != 'AC':
+                best[key] = {'status': 'AC', 'score': 100, 'at': r['created_at']}
+            elif r['status'] != 'AC' and cur['status'] != 'AC' and r['score'] > cur['score']:
+                best[key] = {'status': r['status'], 'score': r['score'], 'at': r['created_at']}
+            elif r['status'] == 'AC' and cur['status'] == 'AC':
+                cur['at'] = min(cur['at'], r['created_at'])
+    return best
+
+
+@route('GET', r'/api/admin/export/grades', auth='admin')
+def api_admin_export_grades(req):
+    scope = req.query.get('scope') or 'overall'
+    with db.get_conn() as conn:
+        cmap = _classes_of_users(conn)
+        if scope == 'assignment':
+            try:
+                aid = int(req.query.get('id') or 0)
+            except ValueError:
+                raise ApiError('作业 ID 不正确')
+            a = db.one(conn.execute('SELECT * FROM assignments WHERE id=?', (aid,)))
+            need(a, '作业不存在', 404)
+            probs = db.rows(conn.execute(
+                'SELECT ap.problem_id, p.title, p.difficulty FROM assignment_problems ap '
+                'JOIN problems p ON p.id=ap.problem_id WHERE ap.assignment_id=? ORDER BY ap.id', (aid,)))
+            cids = [int(x) for x in jl(a.get('class_ids'), []) if str(x).isdigit()]
+            sql = "SELECT id,username,display_name FROM users WHERE status='active' AND role='user'"
+            params = []
+            if cids:
+                sql += ' AND id IN (SELECT user_id FROM class_members WHERE class_id IN (%s))' % ','.join('?' * len(cids))
+                params = cids
+            users = db.rows(conn.execute(sql + ' ORDER BY username', params))
+            pids = [p['problem_id'] for p in probs]
+            best = _best_of_user(conn, [u['id'] for u in users], pids)
+            header = ['用户名', '姓名', '班级'] + ['%d. %s' % (i + 1, p['title'][:24]) for i, p in enumerate(probs)] \
+                     + ['完成题数', '总分', '满分', '完成度', '状态', '最后通过']
+            rows = [header]
+            for u in users:
+                solved, total, last = 0, 0, ''
+                cells = []
+                for p in probs:
+                    b = best.get((u['id'], p['problem_id']))
+                    if not b:
+                        cells.append('')
+                        continue
+                    if b['status'] == 'AC':
+                        solved += 1
+                        total += 100
+                        cells.append('✓')
+                        last = max(last, b['at'] or '')
+                    else:
+                        total += int(b['score'] or 0)
+                        cells.append(b['score'] if b['score'] else '×')
+                full = 100 * len(probs)
+                rows.append([u['username'], u['display_name'], cmap.get(u['id'], '')] + cells +
+                            [solved, total, full, ('%d%%' % round(total * 100.0 / full)) if full else '0%',
+                             ('已完成' if probs and solved == len(probs) else ('进行中' if solved else '未开始')),
+                             last])
+            title = '作业成绩_%s' % _safe_filename(a['title'])
+            return _xlsx_response(xlsx.build_xlsx([
+                {'name': '成绩单', 'rows': rows,
+                 'widths': [16, 12, 16] + [14] * len(probs) + [10, 8, 8, 9, 10, 20]},
+                {'name': '说明', 'rows': [
+                    ['项目', '说明'],
+                    ['导出范围', '作业「%s」' % a['title']],
+                    ['下发对象', '全体学生' if not cids else '、'.join(
+                        [r['name'] for r in conn.execute(
+                            'SELECT name FROM classes WHERE id IN (%s)' % ','.join('?' * len(cids)), cids)])],
+                    ['成绩口径', '每道题通过（AC）记 100 分，否则取该题最高得分；总分按题目数 ×100 计满分'],
+                    ['✓ / ×', '✓ 表示已通过；× 表示有提交但未通过；空白表示没有提交'],
+                    ['导出时间', db.now_str()],
+                ], 'widths': [14, 80], 'note_rows': [2, 3, 4, 5, 6]},
+            ]), title + '.xlsx')
+
+        if scope == 'contest':
+            try:
+                cid = int(req.query.get('id') or 0)
+            except ValueError:
+                raise ApiError('竞赛 ID 不正确')
+            c = db.one(conn.execute('SELECT * FROM contests WHERE id=?', (cid,)))
+            need(c, '竞赛不存在', 404)
+            data = compute_standings(conn, c)
+            probs = db.rows(conn.execute(
+                'SELECT alias, problem_id, p.title FROM contest_problems cp JOIN problems p ON p.id=cp.problem_id '
+                'WHERE cp.contest_id=? ORDER BY cp.id', (cid,)))
+            aliases = [p['alias'] for p in probs]
+            rows = [['排名', '用户名', '姓名', '班级', '通过题数' if c['kind'] == 'acm' else '总分',
+                     '罚时(分钟)' if c['kind'] == 'acm' else 'AC 题数'] + aliases]
+            for r in data:
+                cells = []
+                for a in aliases:
+                    cell = (r.get('problems') or {}).get(a) or {}
+                    if c['kind'] == 'acm':
+                        cells.append({'AC': '✓', 'WA': '✗'}.get(cell.get('status'), ''))
+                    else:
+                        cells.append(cell.get('status') if cell.get('status') not in (None, '') else '')
+                rows.append([r['rank'], r['user']['username'], r['user']['display_name'],
+                             cmap.get(r['user']['id'], ''),
+                             r['solved'] if c['kind'] == 'acm' else r['score'],
+                             r['penalty'] if c['kind'] == 'acm' else r['solved']] + cells)
+            title = '竞赛成绩_%s' % _safe_filename(c['title'])
+            return _xlsx_response(xlsx.build_xlsx([
+                {'name': '排名', 'rows': rows, 'widths': [7, 16, 12, 16, 10, 12] + [7] * len(aliases)},
+                {'name': '说明', 'rows': [
+                    ['项目', '说明'],
+                    ['竞赛', c['title']],
+                    ['赛制', 'ACM（按通过题数、罚时排序）' if c['kind'] == 'acm' else 'IOI（按测试点总分排序）'],
+                    ['时间', '%s → %s' % (c['start_at'], c['end_at'])],
+                    ['导出时间', db.now_str()],
+                ], 'widths': [12, 80], 'note_rows': [2, 3, 4, 5]},
+            ]), title + '.xlsx')
+
+        # 全站总成绩
+        users = db.rows(conn.execute(
+            "SELECT id,username,display_name,points,created_at,last_login FROM users "
+            "WHERE status='active' AND role='user' ORDER BY points DESC, id ASC"))
+        stats = {}
+        for r in conn.execute(
+                'SELECT user_id, COUNT(*) total, '
+                "SUM(CASE WHEN status='AC' THEN 1 ELSE 0 END) ac, "
+                "COUNT(DISTINCT CASE WHEN status='AC' THEN problem_id END) solved "
+                'FROM submissions GROUP BY user_id'):
+            stats[r['user_id']] = dict(r)
+        rows = [['排名', '用户名', '姓名', '班级', '通过题数', '提交次数', '通过率', '积分', '等级', '注册时间', '最后登录']]
+        for i, u in enumerate(users):
+            st = stats.get(u['id']) or {}
+            total = st.get('total') or 0
+            ac = st.get('ac') or 0
+            rows.append([i + 1, u['username'], u['display_name'], cmap.get(u['id'], ''),
+                         st.get('solved') or 0, total,
+                         ('%d%%' % round(ac * 100.0 / total)) if total else '—',
+                         u['points'], db.level_of(u['points']), u['created_at'], u['last_login'] or ''])
+        return _xlsx_response(xlsx.build_xlsx([
+            {'name': '总成绩', 'rows': rows, 'widths': [7, 16, 12, 18, 10, 10, 9, 8, 12, 20, 20]},
+        ]), '全站成绩_%s.xlsx' % db.now_str()[:10])
+
+
+def _safe_filename(name):
+    return re.sub(r'[\\/:*?"<>|\s]+', '_', (name or 'x'))[:40]
+
+
 # ---------- 公告 & 设置
 @route('POST', r'/api/admin/announcements', auth='admin')
 def api_admin_ann_create(req):
@@ -1584,7 +2573,8 @@ def api_admin_settings_get(req):
 @route('PUT', r'/api/admin/settings', auth='admin')
 def api_admin_settings(req):
     allowed = {'site_name', 'site_subtitle', 'registration_open', 'auto_approve',
-               'difficulty_points', 'footer_text', 'judge_workers', 'judge_python'}
+               'difficulty_points', 'footer_text', 'judge_workers', 'judge_python',
+               'plagiarism_threshold'}
     body = req.body or {}
     # 评测解释器：留空表示跟随服务解释器；填了就必须是个真实存在的文件
     py = (body.get('judge_python') or '').strip()

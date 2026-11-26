@@ -280,6 +280,9 @@
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     code: '<path d="m9 8-4 4 4 4M15 8l4 4-4 4"/>',
     chart: '<path d="M4 20V4M4 20h16"/><path d="M8 16v-4M12 16V8M16 16v-6"/>',
+    chat: '<path d="M20 14.5a2 2 0 0 1-2 2H9l-4 3.2v-3.2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/><path d="M8 8.5h8M8 12h5"/>',
+    layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m4.5 12 7.5 4.2 7.5-4.2M4.5 16.5 12 20.7l7.5-4.2"/>',
+    scan: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/><path d="M8 10.5h5M10.5 8v5"/>',
   };
   function icon(name, size) {
     return `<svg viewBox="0 0 24 24" width="${size || 18}" height="${size || 18}" fill="none"
@@ -370,6 +373,7 @@
     const items = [
       { h: '#/', t: '首页', i: 'home', key: 'home' },
       { h: '#/problems', t: '题库', i: 'list', key: 'problems' },
+      { h: '#/discuss', t: '讨论区', i: 'chat', key: 'discuss' },
       { h: '#/contests', t: '竞赛', i: 'trophy', key: 'contests' },
       { h: '#/assignments', t: '作业', i: 'clip', key: 'assignments' },
       { h: '#/resources', t: '资料', i: 'book', key: 'resources' },
@@ -423,6 +427,8 @@
     [/^\/?$/, () => V.home()],
     [/^\/problems$/, () => V.problems()],
     [/^\/problem\/(\d+)$/, (m) => V.problem(+m[1])],
+    [/^\/discuss$/, () => V.discuss()],
+    [/^\/discuss\/(\d+)$/, (m) => V.postDetail(+m[1])],
     [/^\/submissions$/, () => V.submissions()],
     [/^\/submission\/(\d+)$/, (m) => V.submission(+m[1])],
     [/^\/contests$/, () => V.contests()],

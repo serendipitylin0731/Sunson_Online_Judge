@@ -209,7 +209,50 @@ CREATE TABLE IF NOT EXISTS assignments (
     end_at TEXT NOT NULL,
     reward INTEGER NOT NULL DEFAULT 15,
     visible INTEGER NOT NULL DEFAULT 1,
+    class_ids TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS classes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS class_members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    class_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(class_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cm_class ON class_members(class_id);
+CREATE INDEX IF NOT EXISTS idx_cm_user ON class_members(user_id);
+
+CREATE TABLE IF NOT EXISTS posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    problem_id INTEGER NOT NULL DEFAULT 0,
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'comment',
+    title TEXT DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    reply_to INTEGER NOT NULL DEFAULT 0,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    likes INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_post_problem ON posts(problem_id);
+CREATE INDEX IF NOT EXISTS idx_post_user ON posts(user_id);
+CREATE INDEX IF NOT EXISTS idx_post_reply ON posts(reply_to);
+
+CREATE TABLE IF NOT EXISTS post_likes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(post_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS assignment_problems (
@@ -297,8 +340,24 @@ DEFAULT_SETTINGS = {
     'difficulty_points': json.dumps(DIFF_POINTS, ensure_ascii=False),
     'judge_workers': '2',
     'judge_python': '',
+    'plagiarism_threshold': '0.80',
     'footer_text': '星火 OJ · 本机局域网部署 · Python 3 评测',
 }
+
+# 老库升级：后来新增的列在这里补齐（CREATE TABLE IF NOT EXISTS 不会改已有表）
+MIGRATIONS = [
+    ('assignments', 'class_ids', "ALTER TABLE assignments ADD COLUMN class_ids TEXT NOT NULL DEFAULT '[]'"),
+]
+
+
+def migrate(conn):
+    for table, column, sql in MIGRATIONS:
+        try:
+            cols = {r['name'] for r in conn.execute('PRAGMA table_info(%s)' % table)}
+        except sqlite3.Error:
+            continue
+        if column not in cols:
+            conn.execute(sql)
 
 
 def init_db():
@@ -306,6 +365,7 @@ def init_db():
     with get_conn() as conn:
         conn.execute('PRAGMA journal_mode = WAL')
         conn.executescript(SCHEMA)
+        migrate(conn)
         for k, v in DEFAULT_SETTINGS.items():
             conn.execute('INSERT OR IGNORE INTO settings(key, value) VALUES(?,?)', (k, v))
     seed()

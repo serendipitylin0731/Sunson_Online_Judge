@@ -622,6 +622,59 @@ pre.code .ln { color: #b8bfd0; user-select: none; display: inline-block; width: 
 .countdown { font-variant-numeric: tabular-nums; font-weight: 600; }
 .copy-btn { font-size: 11.5px; }
 
+/* ---------------- 讨论区 ---------------- */
+.post-list { display: flex; flex-direction: column; gap: 10px; }
+.post-card {
+  display: flex; gap: 14px; padding: 16px 18px;
+  background: #fff; border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow-sm); cursor: pointer; transition: box-shadow .16s, transform .16s, border-color .16s;
+}
+.post-card:hover { border-color: #d9dff0; box-shadow: var(--shadow); transform: translateY(-1px); }
+.post-like-box {
+  flex: 0 0 44px; display: flex; flex-direction: column; align-items: center; gap: 1px;
+  padding-top: 2px; color: var(--muted); font-size: 12px;
+}
+.post-like-box .heart { font-size: 16px; line-height: 1.2; color: #e11d48; }
+.post-like-box b { font-variant-numeric: tabular-nums; font-weight: 650; }
+.post-card-main { flex: 1; min-width: 0; }
+.post-card-title { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 14.5px; font-weight: 650; }
+.post-card-title .pt { color: var(--text); }
+.post-excerpt {
+  color: var(--text-2); font-size: 12.8px; line-height: 1.65; margin: 6px 0 8px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.post-meta { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.post-author { color: var(--text-2); font-weight: 600; }
+.post-problem { font-size: 12px; margin-left: 2px; }
+.post-list.compact .post-card { padding: 12px 14px; }
+.post-list.compact .post-excerpt { -webkit-line-clamp: 1; margin: 4px 0 6px; }
+.post-detail-title { font-size: 21px; line-height: 1.4; letter-spacing: -.02em; }
+.post-content { font-size: 14px; }
+.post-actions {
+  display: flex; align-items: center; gap: 12px;
+  margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border);
+}
+.reply-item { display: flex; gap: 11px; padding: 14px 0; border-bottom: 1px solid #f4f6fa; }
+.reply-item:last-child { border-bottom: 0; }
+.reply-content { font-size: 13.5px; margin-top: 5px; color: #232936; }
+.reply-content p { margin: 0 0 6px; }
+.btn-xs { height: 24px; padding: 0 7px; font-size: 11.5px; border-radius: 6px; }
+
+/* ---------------- 后台：批量操作 / 班级 / 查重 ---------------- */
+.bulkbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 16px; background: var(--primary-soft);
+  border-bottom: 1px solid #dde3fb; font-size: 13px; color: #3730a3;
+}
+input[type=checkbox] { accent-color: var(--primary); width: 15px; height: 15px; cursor: pointer; }
+.cm-list { max-height: 46vh; overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 4px 12px; }
+.cm-row { display: flex; align-items: center; gap: 9px; padding: 8px 2px; width: 100%; border-bottom: 1px dashed #f1f3f8; }
+.cm-row:last-child { border-bottom: 0; }
+.cm-row .cell-title { display: block; }
+.cm-row .cell-sub { display: block; }
+.code-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.code-compare pre.code { max-height: 56vh; margin: 0; }
+
 /* ---------------- 响应式 ---------------- */
 @media (max-width: 1080px) {
   .split { grid-template-columns: minmax(0, 1fr); }
@@ -646,6 +699,7 @@ pre.code .ln { color: #b8bfd0; user-select: none; display: inline-block; width: 
   .hero::before, .hero::after { display: none; }
   .form-grid { grid-template-columns: 1fr; }
   .editor-body { height: 340px; }
+  .code-compare { grid-template-columns: 1fr; }
 }
 @media (max-width: 620px) {
   .grid-4 { grid-template-columns: minmax(0, 1fr); }
@@ -653,6 +707,9 @@ pre.code .ln { color: #b8bfd0; user-select: none; display: inline-block; width: 
   .page-head .right { width: 100%; }
   .crumb { font-size: 12.5px; }
   table.tbl th, table.tbl td { padding: 9px 11px; }
+  .post-card { padding: 13px; gap: 9px; }
+  .post-like-box { flex-basis: 32px; }
+  .post-detail-title { font-size: 18px; }
 }
 
 /* ---------------- 登录页专用（隐藏侧栏） ---------------- */
