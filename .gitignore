@@ -19,3 +19,6 @@ venv/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---------------- 工作区记忆（本地保留，不入库）----------------
+.workbuddy/
