@@ -510,7 +510,7 @@
 
   // ---------- 题目管理
   V.adProblems = async function () {
-    const d = await A.get('/api/problems?page_size=100');
+    const d = await A.get('/api/problems?page_size=500');
     const box = document.getElementById('adBody');
     box.innerHTML = `
       <div class="flex" style="margin-bottom:14px">
@@ -1408,7 +1408,7 @@
   };
 
   V.openContestForm = async function () {
-    const all = await A.get('/api/problems?page_size=100');
+    const all = await A.get('/api/problems?page_size=500');
     const f = V.cf;
     const options = all.items.map((p) => `
       <label class="check" style="display:flex;padding:5px 0;border-bottom:1px dashed #f1f3f8">
@@ -1533,7 +1533,7 @@
 
   V.openAssignmentForm = async function () {
     const [all, classes] = await Promise.all([
-      A.get('/api/problems?page_size=100'),
+      A.get('/api/problems?page_size=500'),
       A.get('/api/classes'),
     ]);
     const f = V.af;

@@ -427,7 +427,7 @@ def api_change_password(req):
 def api_problems(req):
     q = req.query
     page = max(1, int(q.get('page') or 1))
-    size = min(100, max(1, int(q.get('page_size') or 20)))
+    size = min(1000, max(1, int(q.get('page_size') or 20)))
     where, params = [], []
     if not (req.user and req.user['role'] == 'admin'):
         where.append('p.visible=1 AND p.contest_only=0')
