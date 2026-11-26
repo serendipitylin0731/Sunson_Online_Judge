@@ -5,10 +5,17 @@ cd /d "%~dp0"
 set PYTHONUTF8=1
 set PYTHONIOENCODING=utf-8
 
-rem ---- 选择解释器：优先 Anaconda（库最全），其次 PATH 里的 python ----
+rem ---- 选择解释器 ----
+rem 1) 项目自带 .venv（如果以后给项目单独建环境）
+rem 2) Anaconda 常见位置（本机教学环境，库最全）
+rem 3) PATH 里的 python
+rem 说明：上级工作区的 .venv 是 Python 3.12.0a7 预览版，第三方 C 扩展加载不了，
+rem       故意不放进候选列表；要用别的解释器请在后台「站点设置 → 评测解释器」里指定。
 set "PYEXE="
 for %%P in (
+  "%~dp0.venv\Scripts\python.exe"
   "D:\05_envs\anaconda3\python.exe"
+  "D:\05_envs\python3.12\python.exe"
   "%USERPROFILE%\anaconda3\python.exe"
   "%USERPROFILE%\Anaconda3\python.exe"
   "%ProgramData%\anaconda3\python.exe"

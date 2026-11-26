@@ -296,6 +296,7 @@ DEFAULT_SETTINGS = {
     'auto_approve': '0',
     'difficulty_points': json.dumps(DIFF_POINTS, ensure_ascii=False),
     'judge_workers': '2',
+    'judge_python': '',
     'footer_text': '星火 OJ · 本机局域网部署 · Python 3 评测',
 }
 

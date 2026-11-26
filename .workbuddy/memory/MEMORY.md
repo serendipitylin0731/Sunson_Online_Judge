@@ -5,16 +5,29 @@
 
 ## 硬约束（不要破坏）
 
-1. **零依赖**：只用 Python 标准库（`http.server` / `sqlite3` / `zipfile` / `subprocess`）。本机 pip 无外网，装不了 Flask/openpyxl 到运行解释器里，所以路由、会话、multipart、XLSX 读写都是手写的。新增功能请沿用。
-2. **前端无框架无 CDN**：`static/` 是纯手写 hash 路由 SPA，双击即用、纯离线。
-3. **`data/` 是真实教学数据**（用户 admin 与 test1~test4 的账号、提交、积分）。调试请建临时账号并在结束后清理，**不要清空数据库**。
-4. 路径全部基于 `__file__` 解析（`BASE_DIR`），整个文件夹可随意搬移。
+1. **Flask 可选、标准库兜底**：`app.py` 里只有一个 `dispatch(method, target, headers, body) -> Resp` 核心，Flask 和 `http.server` 两条通道都调它；装了 Flask 就走 Werkzeug 多线程，没装自动回退。**新增接口只写进 `api.ROUTES`，不要碰这两条通道。**
+2. **不要引重依赖**：本机 pip 默认源不通（代理 502），只能用阿里云镜像 + `--proxy ""`；路由、会话、multipart、XLSX 读写都是手写的，别为了小事引入框架。
+3. **前端无框架无 CDN**：`static/` 是纯手写 hash 路由 SPA，双击即用、纯离线。
+4. **`data/` 是真实教学数据**（用户 admin 与 test1~test4 的账号、提交、积分）。调试请建临时账号并在结束后清理，**不要清空数据库**；写清理 SQL 时不要用 `id > MAX(id)-N` 这类范围删除，曾经误删过 admin 的积分流水。
+5. 路径全部基于 `__file__` 解析（`BASE_DIR`），整个文件夹可随意搬移。
+
+## 环境（2026-11-26 定案）
+
+| 用途 | 解释器 | 备注 |
+|---|---|---|
+| 服务 + 评测 | `D:\05_envs\anaconda3\python.exe`（conda base，3.10） | 已装 flask 3.1.3 / numpy / pandas / matplotlib / scipy / openpyxl / requests / bs4 / docx / pptx / sympy / jieba / pytest |
+| 父目录 `.venv` | `02_备课核心文件py\.venv`（3.12.0a7 **alpha**） | **不可用**：C 扩展报 `unknown slot ID 3`，VSCode 里选它会导致 import 全崩 |
+
+- VSCode 该工作区配的是 conda 环境管理器（`.vscode/settings.json`），实际用的就是 base，所以「接入这个环境」= 用 Anaconda base。
+- 装包命令：`python.exe -m pip install 包名 -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com --proxy ""`（不加 `--proxy ""` 会被 502 代理挡）。
+- 后台「设置 → 评测解释器」可随时换解释器（`judge_python` 设置项，留空=跟随服务），改完即时生效，无需重启。
+- `启动OJ.bat` 顺序：项目自带 `.venv` → Anaconda 固定/常见路径 → `PATH`。故意不含父目录那个坏的 `.venv`。
 
 ## 架构速查
 
 | 文件 | 职责 | 行数级 |
 |---|---|---|
-| `app.py` | ThreadingHTTPServer、路由分发、会话 Cookie、静态文件、multipart 解析、启动横幅 | ~300 |
+| `app.py` | 双后端（Flask / 标准库）+ `dispatch()` 核心 + 静态文件 + 启动横幅 | ~380 |
 | `api.py` | 全部 REST 接口 + 权限校验 + 业务规则 | ~1700 |
 | `judge.py` | 评测：独立子进程、超时强杀、逐测试点比对、输出规范化 | ~200 |
 | `db.py` | 建表、默认设置、演示数据、`award_points`、`hash_password` | ~600 |

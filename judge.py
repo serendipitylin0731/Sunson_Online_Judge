@@ -21,6 +21,24 @@ NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 
 VERDICT_ORDER = ['CE', 'SE', 'OLE', 'RE', 'TLE', 'WA', 'AC']
 
+# 跑学生代码用的解释器。空 = 用启动服务的那一个；
+# 可以在后台「站点设置」里指定成别的环境（比如库更全的 Anaconda）。
+JUDGE_PYTHON = ''
+
+
+def interpreter():
+    """返回实际用于执行学生代码的解释器路径。"""
+    p = (JUDGE_PYTHON or os.environ.get('OJ_JUDGE_PYTHON', '') or '').strip()
+    if p and os.path.isfile(p):
+        return p
+    return sys.executable
+
+
+def set_interpreter(path):
+    global JUDGE_PYTHON
+    JUDGE_PYTHON = (path or '').strip()
+
+
 
 def normalize(text: str) -> str:
     """把输出规范化为可比较的形式：统一换行、去掉每行行尾空白、去掉末尾空行。"""
@@ -46,9 +64,9 @@ def syntax_check(code: str):
         return '无法解析代码：%s' % e
 
 
-def _run_one(cwd, stdin_data: bytes, time_limit_ms: int):
+def _run_one(cwd, stdin_data: bytes, time_limit_ms: int, python: str = None):
     """运行一次，返回 (stdout, stderr, elapsed_ms, timed_out, returncode)"""
-    cmd = [sys.executable, '-X', 'utf8', '-B', 'main.py']
+    cmd = [python or interpreter(), '-X', 'utf8', '-B', 'main.py']
     env = os.environ.copy()
     env['PYTHONIOENCODING'] = 'utf-8'
     env['PYTHONUNBUFFERED'] = '1'
@@ -76,7 +94,7 @@ def _run_one(cwd, stdin_data: bytes, time_limit_ms: int):
     return out or b'', err or b'', int(elapsed), timed_out, rc
 
 
-def judge(code: str, testcases, time_limit: int = 1000, memory_limit: int = 256):
+def judge(code: str, testcases, time_limit: int = 1000, memory_limit: int = 256, python: str = None):
     """返回 (status, score, time_used, detail_list, message)"""
     detail = []
     err = syntax_check(code)
@@ -99,7 +117,7 @@ def judge(code: str, testcases, time_limit: int = 1000, memory_limit: int = 256)
             tout = tc.get('output') or ''
             try:
                 out, errb, elapsed, timed_out, rc = _run_one(
-                    workdir, tin.encode('utf-8', 'replace'), time_limit or 1000)
+                    workdir, tin.encode('utf-8', 'replace'), time_limit or 1000, python)
             except Exception as e:  # 极端情况：进程起不来
                 detail.append({'case': idx + 1, 'status': 'SE', 'time': 0,
                                'message': '评测系统错误：%s' % e})

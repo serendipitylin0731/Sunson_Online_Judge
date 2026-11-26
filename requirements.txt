@@ -1,0 +1,28 @@
+# 星火 OJ 依赖清单
+#
+# 安装（本机走阿里云镜像，比默认源快很多）：
+#   .venv\Scripts\python.exe -m pip install -r requirements.txt ^
+#       -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com
+#
+# 说明：
+#   * Flask 是可选的。装了就用 Flask 承载请求，没装自动回退到标准库
+#     http.server，所以任何一台只装了 Python 的电脑也能直接跑。
+#   * 下面「学生代码常用库」按需增减：装在各处后，学生在 OJ 里就能直接
+#     import。它们不影响服务本身运行，删掉也不影响平台启动。
+
+# ---- 服务端 ----
+Flask>=3.0
+
+# ---- 学生代码常用库 ----
+numpy
+pandas
+matplotlib
+scipy
+openpyxl
+requests
+beautifulsoup4
+python-docx
+python-pptx
+sympy
+jieba
+pytest

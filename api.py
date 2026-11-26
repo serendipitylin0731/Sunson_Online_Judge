@@ -6,6 +6,7 @@
 """
 import os
 import re
+import sys
 import json
 import time
 import uuid
@@ -110,6 +111,24 @@ WORKERS = []
 _worker_lock = threading.Lock()
 
 
+def judge_interpreter():
+    """当前生效的评测解释器。
+
+    后台「站点设置」里的 judge_python 优先；留空或路径失效时回退到
+    运行服务的这个解释器（环境变量 OJ_JUDGE_PYTHON 也能覆盖）。
+    """
+    try:
+        with db.get_conn() as conn:
+            p = (db.get_setting(conn, 'judge_python', '') or '').strip()
+    except Exception:
+        p = ''
+    if p and os.path.isfile(p):
+        judge.set_interpreter(p)
+        return p
+    judge.set_interpreter('')
+    return judge.interpreter()
+
+
 def enqueue(sid):
     JUDGE_QUEUE.put(sid)
 
@@ -136,7 +155,7 @@ def judge_one(sid):
         return
 
     status, score, tused, detail, msg = judge.judge(
-        s['code'], tcs, p['time_limit'], p['memory_limit'])
+        s['code'], tcs, p['time_limit'], p['memory_limit'], python=judge_interpreter())
 
     with db.get_conn() as conn:
         conn.execute(
@@ -1556,15 +1575,29 @@ def api_admin_ann_delete(req):
 @route('GET', r'/api/admin/settings', auth='admin')
 def api_admin_settings_get(req):
     with db.get_conn() as conn:
-        return db.all_settings(conn)
+        s = db.all_settings(conn)
+    s['judge_python_effective'] = judge_interpreter()
+    s['server_python'] = sys.executable
+    return s
 
 
 @route('PUT', r'/api/admin/settings', auth='admin')
 def api_admin_settings(req):
     allowed = {'site_name', 'site_subtitle', 'registration_open', 'auto_approve',
-               'difficulty_points', 'footer_text', 'judge_workers'}
+               'difficulty_points', 'footer_text', 'judge_workers', 'judge_python'}
+    body = req.body or {}
+    # 评测解释器：留空表示跟随服务解释器；填了就必须是个真实存在的文件
+    py = (body.get('judge_python') or '').strip()
+    if py and not os.path.isfile(py):
+        raise ApiError('评测解释器路径不存在：%s' % py)
     with db.get_conn() as conn:
-        for k, v in (req.body or {}).items():
+        for k, v in body.items():
             if k in allowed:
                 db.set_setting(conn, k, v)
-        return {'settings': db.all_settings(conn)}
+        if 'judge_workers' in body:
+            try:
+                start_workers(max(1, min(8, int(body.get('judge_workers') or 2))))
+            except Exception:
+                pass
+        judge_interpreter()
+        return {'settings': db.all_settings(conn), 'judge_python_effective': judge_interpreter()}

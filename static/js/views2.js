@@ -1300,7 +1300,7 @@
             <button class="btn btn-primary" onclick="V.saveSettings()">保存设置</button>
           </div></div>
 
-        <div class="card"><div class="card-head"><h3>积分规则</h3></div>
+        <div class="card"><div class="card-head"><h3>积分与评测</h3></div>
           <div class="card-body">
             <div class="hint" style="margin-bottom:10px">首次通过某难度题目时发放的积分：</div>
             ${cols.map((d, i) => `<div class="kv" style="align-items:center">
@@ -1309,10 +1309,22 @@
                 id="dp${i}" value="${(s.difficulty_points || {})[d] || 0}">
             </div>`).join('')}
             <div class="divider"></div>
-            <div class="hint">评测进程数（修改后重启服务生效）：</div>
+            <div class="hint">评测进程数（同时评测的提交数，1–8）：</div>
             <input class="input" type="number" id="stWorkers" value="${A.esc(full.judge_workers || '2')}" style="width:120px;margin-top:6px">
             <div class="divider"></div>
-            <button class="btn btn-primary" onclick="V.savePointRules()">保存积分规则</button>
+            <div class="hint">评测解释器（跑学生代码用的 Python，留空 = 跟随服务解释器）：</div>
+            <input class="input" id="stJudgePy" style="margin-top:6px" list="pySuggest"
+              placeholder="${A.esc(full.judge_python_effective || '')}"
+              value="${A.esc(full.judge_python || '')}">
+            <datalist id="pySuggest">
+              <option value="${A.esc(full.server_python || '')}"></option>
+            </datalist>
+            <div class="hint" style="margin-top:7px">当前生效：
+              <code style="word-break:break-all">${A.esc(full.judge_python_effective || '')}</code>
+              ${full.judge_python ? '' : '<span class="badge ok" style="margin-left:6px">跟随服务</span>'}</div>
+            <div class="hint" style="margin-top:4px">换解释器后，学生能 import 的库就是那个环境里装过的库。</div>
+            <div class="divider"></div>
+            <button class="btn btn-primary" onclick="V.savePointRules()">保存积分与评测设置</button>
           </div></div>
       </div>
 
@@ -1357,9 +1369,11 @@
       await A.put('/api/admin/settings', {
         difficulty_points: JSON.stringify(dp),
         judge_workers: document.getElementById('stWorkers').value || '2',
+        judge_python: (document.getElementById('stJudgePy') || {}).value || '',
       });
       await A.refreshMeta();
-      A.toast('积分规则已保存');
+      A.toast('设置已保存');
+      V.adSettings();
     } catch (e) { A.toast(e.message, 'err'); }
   };
 
