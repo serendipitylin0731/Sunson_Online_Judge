@@ -14,6 +14,7 @@ DATA_DIR = os.path.join(BASE_DIR, 'data')
 UPLOAD_DIR = os.path.join(DATA_DIR, 'uploads')
 DB_PATH = os.path.join(DATA_DIR, 'oj.db')
 RUN_DIR = os.path.join(DATA_DIR, 'run')
+BACKUP_DIR = os.path.join(DATA_DIR, 'backup')
 
 DIFFICULTIES = ['入门', '普及-', '普及/提高-', '普及+/提高', '提高+/省选-', '省选/NOI-', 'NOI/NOI+']
 
@@ -360,12 +361,96 @@ def migrate(conn):
             conn.execute(sql)
 
 
+def backup_db(keep=7, min_interval_hours=24):
+    """把数据库快照备份到 data/backup/，返回备份文件路径（跳过时返回 None）。
+
+    - 距上一份备份不足 min_interval_hours 小时就跳过，避免每次调试都产出一堆文件；
+    - 用 sqlite3 的 backup API 而不是直接复制文件：WAL 模式下也能拿到一致快照；
+    - 只保留最近 keep 份，旧的自动删掉。
+    """
+    if not os.path.isfile(DB_PATH):
+        return None
+    try:
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+        files = sorted(
+            (os.path.join(BACKUP_DIR, n) for n in os.listdir(BACKUP_DIR)
+             if n.startswith('oj-') and n.endswith('.db')),
+            key=os.path.getmtime)
+        if files and time.time() - os.path.getmtime(files[-1]) < min_interval_hours * 3600:
+            return None
+        dst = os.path.join(BACKUP_DIR, 'oj-%s.db'
+                           % datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
+        src = sqlite3.connect(DB_PATH)
+        try:
+            out = sqlite3.connect(dst)
+            try:
+                with out:
+                    src.backup(out)
+            finally:
+                out.close()
+        finally:
+            src.close()
+        for f in files[:max(0, len(files) - keep + 1)]:
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        return dst
+    except Exception as e:          # 备份失败不能挡住服务启动
+        print('  [警告] 数据库自动备份失败：%s' % e, flush=True)
+        return None
+
+
+def check_db():
+    """自检报告：文件大小、完整性、外键、关键表行数、几条一致性检查。"""
+    if not os.path.isfile(DB_PATH):
+        return {'exists': False}
+    conn = connect()
+    try:
+        integrity = conn.execute('PRAGMA integrity_check').fetchone()[0]
+        fk_issues = conn.execute('PRAGMA foreign_key_check').fetchall()
+        counts = {}
+        for t in ('users', 'problems', 'testcases', 'submissions', 'contests',
+                  'assignments', 'resources', 'posts', 'points_log', 'redemptions'):
+            counts[t] = conn.execute('SELECT COUNT(*) FROM %s' % t).fetchone()[0]
+        checks = {
+            '无测试点的题目': conn.execute(
+                'SELECT COUNT(*) FROM problems p WHERE NOT EXISTS '
+                '(SELECT 1 FROM testcases t WHERE t.problem_id=p.id)').fetchone()[0],
+            '孤儿测试点': conn.execute(
+                'SELECT COUNT(*) FROM testcases t LEFT JOIN problems p ON p.id=t.problem_id '
+                'WHERE p.id IS NULL').fetchone()[0],
+            '重复用户名': conn.execute(
+                'SELECT COUNT(*) FROM (SELECT username FROM users GROUP BY username '
+                'HAVING COUNT(*)>1)').fetchone()[0],
+            '管理员数量': conn.execute(
+                "SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0],
+            '待审核账号': conn.execute(
+                "SELECT COUNT(*) FROM users WHERE status='pending'").fetchone()[0],
+            '积分流水与余额不一致的用户': conn.execute(
+                'SELECT COUNT(*) FROM users u WHERE u.points <> COALESCE('
+                '(SELECT p.balance FROM points_log p WHERE p.user_id=u.id '
+                'ORDER BY p.id DESC LIMIT 1), 0)').fetchone()[0],
+        }
+        size = os.path.getsize(DB_PATH)
+        backups = sorted(n for n in os.listdir(BACKUP_DIR)) if os.path.isdir(BACKUP_DIR) else []
+        return {
+            'exists': True, 'path': DB_PATH, 'size': size, 'integrity': integrity,
+            'fk_issues': len(fk_issues), 'counts': counts, 'checks': checks,
+            'backups': backups[-5:], 'backup_count': len(backups),
+        }
+    finally:
+        conn.close()
+
+
 def init_db():
     ensure_dirs()
+    backup_db()
     with get_conn() as conn:
         conn.execute('PRAGMA journal_mode = WAL')
         conn.executescript(SCHEMA)
         migrate(conn)
+        conn.execute('DELETE FROM sessions WHERE expires_at < ?', (time.time(),))
         for k, v in DEFAULT_SETTINGS.items():
             conn.execute('INSERT OR IGNORE INTO settings(key, value) VALUES(?,?)', (k, v))
     seed()
@@ -594,3 +679,47 @@ def seed():
         conn.execute('INSERT INTO announcements(title, content, pinned, created_at) VALUES(?,?,?,?)',
                      ('新生入门赛 #1 正在进行', '比赛时长 2 小时，ACM 赛制。进入「竞赛」页面即可参加，'
                       '赛中提交不计入题目首杀积分。', 0, now_str()))
+
+
+# ---------------------------------------------------------------- 命令行工具
+def _print_check(report):
+    if not report.get('exists'):
+        print('数据库还不存在：%s' % DB_PATH)
+        return
+    print('数据库文件：%s' % report['path'])
+    print('文件大小  ：%.1f KB' % (report['size'] / 1024))
+    print('完整性    ：%s' % report['integrity'])
+    print('外键异常  ：%d 条' % report['fk_issues'])
+    print('\n关键表行数：')
+    for k, v in report['counts'].items():
+        print('  %-14s %d' % (k, v))
+    print('\n一致性检查：')
+    for k, v in report['checks'].items():
+        print('  %-28s %s' % (k, v))
+    if report['backups']:
+        print('\n最近的自动备份（共 %d 份）：' % report['backup_count'])
+        for n in report['backups']:
+            print('  data/backup/' + n)
+    else:
+        print('\n还没有自动备份，下次启动服务时会生成第一份。')
+
+
+if __name__ == '__main__':
+    import sys
+    if '--backup' in sys.argv:
+        p = backup_db(min_interval_hours=0)
+        print('已备份到：%s' % p if p else '备份未生成（请检查 data 目录权限）')
+    elif '--vacuum' in sys.argv:
+        conn = connect()
+        conn.isolation_level = None          # VACUUM 不能在事务里执行
+        before = os.path.getsize(DB_PATH)
+        conn.execute('VACUUM')
+        conn.close()
+        after = os.path.getsize(DB_PATH)
+        print('整理完成：%.1f KB → %.1f KB' % (before / 1024, after / 1024))
+    elif '--init' in sys.argv:
+        init_db()
+        print('初始化完成：%s' % DB_PATH)
+        _print_check(check_db())
+    else:
+        _print_check(check_db())

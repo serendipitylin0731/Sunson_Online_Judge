@@ -213,11 +213,21 @@
     V.pState.page = p;
     V.loadProblems();
   };
-  V.randomProblem = function () {
-    const items = (V._plist || []);
-    if (!items.length) return A.toast('当前筛选下没有题目', 'err');
-    const p = items[Math.floor(Math.random() * items.length)];
-    A.go('#/problem/' + p.id);
+  V.randomProblem = async function () {
+    // 从「当前筛选下的全部题目」里随机，而不是只从本页 20 条里抽
+    const st = V.pState;
+    const qs = new URLSearchParams({ page: 1, page_size: 500 });
+    if (st.keyword) qs.set('keyword', st.keyword);
+    if (st.difficulty) qs.set('difficulty', st.difficulty);
+    if (st.tag) qs.set('tag', st.tag);
+    try {
+      const d = await A.get('/api/problems?' + qs.toString());
+      if (!d.items.length) return A.toast('当前筛选下没有题目', 'err');
+      const p = d.items[Math.floor(Math.random() * d.items.length)];
+      A.go('#/problem/' + p.id);
+    } catch (e) {
+      A.toast('随机取题失败，请重试', 'err');
+    }
   };
 
   V.loadProblems = async function () {

@@ -1444,11 +1444,12 @@ def api_admin_users(req):
             member_of.setdefault(r['user_id'], []).append(names.get(r['class_id'], ''))
         items = db.rows(conn.execute('SELECT * FROM users ' + sql_where +
                                      " ORDER BY (status='pending') DESC, id ASC", params))
+        solved_map = {r['user_id']: r['c'] for r in conn.execute(
+            "SELECT user_id, COUNT(DISTINCT problem_id) c FROM submissions "
+            "WHERE status='AC' GROUP BY user_id")}
         out = []
         for u in items:
-            d = dict(public_user(u), solved=db.one(conn.execute(
-                "SELECT COUNT(DISTINCT problem_id) c FROM submissions WHERE user_id=? AND status='AC'",
-                (u['id'],)))['c'])
+            d = dict(public_user(u), solved=solved_map.get(u['id'], 0))
             d['classes'] = [n for n in member_of.get(u['id'], []) if n]
             out.append(d)
         return out
