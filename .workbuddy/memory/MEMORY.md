@@ -42,3 +42,10 @@
 "D:\05_envs\anaconda3\python.exe" app.py 8000
 ```
 管理员 `admin`（初始密码 admin123，用户已改过，不知道就别重置）。
+
+## 版本管理
+
+- 2026-11-26 已 `git init -b main`，首次提交 16 个文件；仓库身份仅本地：`user.name=Donkey` / `user.email=donkey@local`（未设全局）。
+- `.gitignore`：`data/`、`__pycache__/`、`*.py[cod]`、`*.log`、`.venv/`、编辑器目录。**`data/` 是学生真实数据，故意不入库**，备份只能复制目录。
+- `.gitattributes`：仓库内统一 LF，`*.bat` 检出为 CRLF（批处理不能变 LF）。
+- 改动后习惯：`git add -A && git commit -m "..."`。
