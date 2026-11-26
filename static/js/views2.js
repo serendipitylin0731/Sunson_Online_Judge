@@ -483,6 +483,12 @@
         <div class="stat"><div class="ico">${A.icon('code', 19)}</div><div><b>${s.submissions}</b><span>提交（近 24h ${s.today_submissions}）</span></div></div>
         <div class="stat"><div class="ico">${A.icon('gift', 19)}</div><div><b>${s.pending_redemptions}</b><span>待处理兑换</span></div></div>
       </div>
+      ${d.admin_default_password ? `<div class="card" style="margin-bottom:18px;border-color:#fecaca;background:#fef2f2">
+        <div class="card-body" style="padding:14px 18px">
+          <span class="badge" style="background:#fee2e2;color:#b91c1c">安全提醒</span>
+          管理员还在用默认密码 <code>admin123</code>，局域网内任何人都能登录后台改题库、看成绩。
+          <a href="#/profile" style="margin-left:8px">去改密码 →</a>
+        </div></div>` : ''}
       ${s.pending_users ? `<div class="card" style="margin-bottom:18px;border-color:#fde68a;background:#fffdf5">
         <div class="card-body" style="padding:14px 18px">
           <span class="badge warn">待处理</span> 有 <b>${s.pending_users}</b> 个注册申请等待审核
@@ -499,11 +505,12 @@
           </div></div>
         <div class="card"><div class="card-head"><h3>最近提交</h3></div>
           <div class="table-wrap"><table class="tbl">
-            <thead><tr><th>状态</th><th>题目</th><th>用户</th><th class="num">时间</th></tr></thead>
+            <thead><tr><th style="width:56px">状态</th><th>题目</th><th style="width:88px">用户</th>
+              <th class="num" style="width:96px">时间</th></tr></thead>
             <tbody>${d.recent.map((r) => `<tr class="row-link" onclick="App.go('#/submission/${r.id}')">
               <td>${A.statusBadge(r.status)}</td><td class="cell-title">${A.esc(r.problem_title)}</td>
-              <td class="small">${A.esc(r.display_name)}</td>
-              <td class="num small muted">${A.fmtTime(r.created_at)}</td></tr>`).join('')}</tbody>
+              <td class="small" style="word-break:break-all">${A.esc(r.display_name)}</td>
+              <td class="num small muted" style="white-space:nowrap">${A.fmtTime(r.created_at)}</td></tr>`).join('')}</tbody>
           </table></div></div>
       </div>`;
   };
@@ -1790,8 +1797,18 @@
   // ---------- 设置
   V.adSettings = async function () {
     const meta = await A.refreshMeta();
-    const full = await A.get('/api/admin/settings');
+    const [full, sec] = await Promise.all([
+      A.get('/api/admin/settings'),
+      A.get('/api/admin/security/login').catch(() => null),
+    ]);
     const s = meta.settings;
+    const lg = (sec && sec.rules) || { on: true, ip_limit: 10, user_limit: 5, lock: 600 };
+    const locked = [].concat(
+      ((sec && sec.by_user) || []).filter((x) => x.locked)
+        .map((x) => ({ kind: 'user', key: x.username, fails: x.fails, last: x.last })),
+      ((sec && sec.by_ip) || []).filter((x) => x.locked)
+        .map((x) => ({ kind: 'ip', key: x.ip, fails: x.fails, last: x.last }))
+    );
     const cols = ['入门', '普及-', '普及/提高-', '普及+/提高', '提高+/省选-', '省选/NOI-', 'NOI/NOI+'];
     const box = document.getElementById('adBody');
     box.innerHTML = `
@@ -1845,6 +1862,60 @@
           </div></div>
       </div>
 
+      <div class="card" style="margin-top:18px"><div class="card-head"><h3>登录保护</h3>
+        <div class="right small muted">防止有人拿字典反复猜密码</div></div>
+        <div class="card-body">
+          <div class="grid grid-2">
+            <div>
+              <label class="check" style="margin-bottom:12px">
+                <input type="checkbox" id="lgOn" ${lg.on ? 'checked' : ''}> 开启登录保护</label>
+              <div class="hint" style="margin-bottom:10px">
+                在锁定时长内，同一 IP 或同一账号失败次数达到上限，就先拒绝登录（连正确密码也进不来），
+                到期自动恢复。被拒绝的尝试不计数，不会无限延长锁定时长。</div>
+              <div class="kv" style="align-items:center"><span>同一 IP 失败上限</span>
+                <input class="input" type="number" min="3" max="100" id="lgIp"
+                  value="${lg.ip_limit}" style="width:90px;height:30px"></div>
+              <div class="kv" style="align-items:center"><span>同一账号失败上限</span>
+                <input class="input" type="number" min="3" max="50" id="lgUser"
+                  value="${lg.user_limit}" style="width:90px;height:30px"></div>
+              <div class="kv" style="align-items:center"><span>锁定时长（秒）</span>
+                <input class="input" type="number" min="30" max="86400" id="lgLock"
+                  value="${lg.lock}" style="width:110px;height:30px"></div>
+              <div class="divider"></div>
+              <button class="btn btn-primary" onclick="V.saveLoginGuard()">保存登录保护</button>
+              <div class="hint" style="margin-top:8px">
+                自己也被锁了、进不了后台？在项目目录执行
+                <code>python tools\login_guard.py --unlock 用户名</code> 即可解锁。</div>
+            </div>
+            <div>
+              <div class="hint" style="margin-bottom:6px">当前被锁定（${locked.length}）</div>
+              ${locked.length ? locked.map((x) => `<div class="list-item">
+                <div class="ico">🔒</div>
+                <div style="min-width:0;flex:1">
+                  <div><b>${A.esc(x.key)}</b>
+                    <span class="badge">${x.kind === 'user' ? '账号' : 'IP'}</span></div>
+                  <div class="small muted">失败 ${x.fails} 次 · 最后一次 ${A.fmtTime(x.last)}</div>
+                </div>
+                <button class="btn btn-sm" data-kind="${x.kind}" data-key="${A.esc(x.key)}"
+                  onclick="V.unlockLogin(this.dataset.kind, this.dataset.key)">解锁</button>
+              </div>`).join('') : '<p class="muted small" style="margin-bottom:10px">没有被锁定的账号或 IP。</p>'}
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="hint" style="margin-bottom:6px">最近登录记录</div>
+          <div class="table-wrap"><table class="tbl">
+            <thead><tr><th style="width:120px">时间</th><th>账号</th>
+              <th style="width:140px">IP</th><th style="width:70px">结果</th></tr></thead>
+            <tbody>${((sec && sec.recent) || []).slice(0, 8).map((r) => `<tr>
+              <td class="small muted" style="white-space:nowrap">${A.fmtTime(r.created_at)}</td>
+              <td class="small">${A.esc(r.username) || '-'}</td>
+              <td class="small mono" style="white-space:nowrap">${A.esc(r.ip) || '-'}</td>
+              <td>${r.success ? '<span class="badge ok">成功</span>'
+                               : '<span class="badge warn">失败</span>'}</td>
+            </tr>`).join('') || '<tr><td colspan="4" class="muted small">还没有登录记录</td></tr>'}</tbody>
+          </table></div>
+        </div></div>
+
       <div class="card" style="margin-top:18px"><div class="card-head"><h3>公告管理</h3>
         <div class="right"><button class="btn btn-sm btn-primary" onclick="V.adNewAnn()">+ 发布公告</button></div></div>
         <div class="card-body" style="padding-top:8px">
@@ -1891,6 +1962,28 @@
       });
       await A.refreshMeta();
       A.toast('设置已保存');
+      V.adSettings();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  V.saveLoginGuard = async function () {
+    try {
+      await A.put('/api/admin/settings', {
+        login_guard: document.getElementById('lgOn').checked ? '1' : '0',
+        login_ip_limit: document.getElementById('lgIp').value || '10',
+        login_user_limit: document.getElementById('lgUser').value || '5',
+        login_lock_seconds: document.getElementById('lgLock').value || '600',
+      });
+      A.toast('登录保护设置已保存');
+      V.adSettings();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  V.unlockLogin = async function (kind, key) {
+    try {
+      const payload = kind === 'ip' ? { ip: key } : { username: key };
+      const d = await A.post('/api/admin/security/unlock', payload);
+      A.toast('已解锁，清掉 ' + (d.cleared || 0) + ' 条失败记录');
       V.adSettings();
     } catch (e) { A.toast(e.message, 'err'); }
   };

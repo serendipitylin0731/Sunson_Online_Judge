@@ -331,6 +331,17 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- 登录尝试流水：用于限流与事后排查（只保留最近 24 小时）
+CREATE TABLE IF NOT EXISTS login_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip TEXT NOT NULL DEFAULT '',
+    username TEXT NOT NULL DEFAULT '',
+    success INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_login_ip ON login_attempts(ip, created_at);
+CREATE INDEX IF NOT EXISTS idx_login_user ON login_attempts(username, created_at);
 '''
 
 DEFAULT_SETTINGS = {
@@ -343,6 +354,11 @@ DEFAULT_SETTINGS = {
     'judge_python': '',
     'plagiarism_threshold': '0.80',
     'footer_text': '星火 OJ · 本机局域网部署 · Python 3 评测',
+    # 登录保护：同一 IP / 同一账号在 lock_seconds 内失败达到上限就暂时拒绝登录
+    'login_guard': '1',
+    'login_ip_limit': '10',
+    'login_user_limit': '5',
+    'login_lock_seconds': '600',
 }
 
 # 老库升级：后来新增的列在这里补齐（CREATE TABLE IF NOT EXISTS 不会改已有表）

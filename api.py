@@ -349,15 +349,79 @@ def api_register(req):
                 'message': '注册成功，可以直接登录' if auto else '注册申请已提交，请等待管理员审核'}
 
 
+# =====================================================================
+# 登录保护：防止有人拿字典猜密码
+# =====================================================================
+def _login_rules(conn):
+    """从设置里读阈值，越界就夹到安全区间，防止管理员填 0 把自己锁死。"""
+    def num(key, default, lo, hi):
+        try:
+            v = int(db.get_setting(conn, key, str(default)) or default)
+        except (TypeError, ValueError):
+            v = default
+        return max(lo, min(hi, v))
+    return {
+        'on': (db.get_setting(conn, 'login_guard', '1') or '1') == '1',
+        'ip_limit': num('login_ip_limit', 10, 3, 100),
+        'user_limit': num('login_user_limit', 5, 3, 50),
+        'lock': num('login_lock_seconds', 600, 30, 86400),
+    }
+
+
+def _login_blocked(conn, ip, username, rules):
+    """还要等多少秒才能再试；0 表示放行。
+
+    用的是滑动窗口：只看最近 lock 秒内的失败次数，超了就按「最后一次失败」往后推 lock 秒。
+    被拒绝的尝试不会写进流水，否则窗口永远滑不出去，人就真被永久锁死了。
+    """
+    if not rules['on']:
+        return 0
+    now = time.time()
+    since = now - rules['lock']
+    wait = 0
+    if ip:
+        row = db.one(conn.execute(
+            'SELECT COUNT(*) c, MAX(created_at) t FROM login_attempts '
+            'WHERE ip=? AND success=0 AND created_at>=?', (ip, since)))
+        if row['c'] >= rules['ip_limit']:
+            wait = max(wait, int(rules['lock'] - (now - row['t'])) + 1)
+    if username:
+        row = db.one(conn.execute(
+            'SELECT COUNT(*) c, MAX(created_at) t FROM login_attempts '
+            'WHERE username=? AND success=0 AND created_at>=?', (username, since)))
+        if row['c'] >= rules['user_limit']:
+            wait = max(wait, int(rules['lock'] - (now - row['t'])) + 1)
+    return max(0, wait)
+
+
+def _remember_login(conn, ip, username, success):
+    conn.execute('INSERT INTO login_attempts(ip,username,success,created_at) VALUES(?,?,?,?)',
+                 (ip, username, 1 if success else 0, time.time()))
+    if success and username:
+        # 登录成功后清掉这个账号的失败记录：老师想起密码了，不该继续被上次的失误连累
+        conn.execute('DELETE FROM login_attempts WHERE username=? AND success=0', (username,))
+    conn.execute('DELETE FROM login_attempts WHERE created_at < ?', (time.time() - 86400,))
+
+
 @route('POST', r'/api/auth/login')
 def api_login(req):
     username = (req.body.get('username') or '').strip()
     password = req.body.get('password') or ''
+    ip = req.ip or ''
     with db.get_conn() as conn:
+        rules = _login_rules(conn)
+        wait = _login_blocked(conn, ip, username, rules)
+        if wait > 0:
+            raise ApiError('尝试次数过多，请约 %d 分钟后再试（或联系管理员解锁）'
+                           % max(1, (wait + 59) // 60), 429)
         u = db.one(conn.execute('SELECT * FROM users WHERE username=?', (username,)))
-        need(u and db.verify_password(password, u['password']), '用户名或密码错误', 401)
+        if not (u and db.verify_password(password, u['password'])):
+            _remember_login(conn, ip, username, False)
+            conn.commit()          # 先落盘：下面抛 ApiError 会让 with 回滚，失败记录不能丢
+            raise ApiError('用户名或密码错误', 401)
         need(u['status'] != 'banned', '该账号已被封禁，请联系管理员', 403)
         need(u['status'] != 'pending', '账号正在等待管理员审核，请稍后再试', 403)
+        _remember_login(conn, ip, username, True)
         token = uuid.uuid4().hex + uuid.uuid4().hex[:8]
         conn.execute('INSERT INTO sessions(token,user_id,created_at,expires_at) VALUES(?,?,?,?)',
                      (token, u['id'], db.now_str(), time.time() + 86400 * 30))
@@ -1329,7 +1393,10 @@ def api_admin_overview(req):
             'ORDER BY s.id DESC LIMIT 12'))
         by_status = db.rows(conn.execute(
             'SELECT status, COUNT(*) c FROM submissions GROUP BY status ORDER BY c DESC'))
-        return {'stats': s, 'recent': recent, 'by_status': by_status}
+        adm = db.one(conn.execute("SELECT password FROM users WHERE username='admin'"))
+        admin_default = bool(adm) and db.verify_password('admin123', adm['password'])
+        return {'stats': s, 'recent': recent, 'by_status': by_status,
+                'admin_default_password': admin_default}
 
 
 # ---------- 题目
@@ -2562,6 +2629,60 @@ def api_admin_ann_delete(req):
         return {'ok': True}
 
 
+@route('GET', r'/api/admin/security/login', auth='admin')
+def api_admin_login_security(req):
+    """登录保护现状：阈值 + 最近 24 小时失败最多的 IP / 账号 + 最近流水。"""
+    with db.get_conn() as conn:
+        rules = _login_rules(conn)
+        since = time.time() - 86400
+        by_ip = db.rows(conn.execute(
+            'SELECT ip, COUNT(*) fails, MAX(created_at) last FROM login_attempts '
+            'WHERE success=0 AND created_at>=? AND ip<>\'\' GROUP BY ip '
+            'ORDER BY fails DESC, last DESC LIMIT 20', (since,)))
+        by_user = db.rows(conn.execute(
+            'SELECT username, COUNT(*) fails, MAX(created_at) last FROM login_attempts '
+            'WHERE success=0 AND created_at>=? AND username<>\'\' GROUP BY username '
+            'ORDER BY fails DESC, last DESC LIMIT 20', (since,)))
+        recent = db.rows(conn.execute(
+            'SELECT ip, username, success, created_at FROM login_attempts '
+            'ORDER BY id DESC LIMIT 50'))
+        for row in by_ip:
+            row['last'] = db.now_str(row['last'])
+            row['locked'] = rules['on'] and row['fails'] >= rules['ip_limit'] and \
+                time.time() - _login_last_ts(conn, 'ip', row['ip']) < rules['lock']
+        for row in by_user:
+            row['last'] = db.now_str(row['last'])
+            row['locked'] = rules['on'] and row['fails'] >= rules['user_limit'] and \
+                time.time() - _login_last_ts(conn, 'username', row['username']) < rules['lock']
+        for row in recent:
+            row['created_at'] = db.now_str(row['created_at'])
+            row['success'] = bool(row['success'])
+        return {'rules': rules, 'by_ip': by_ip, 'by_user': by_user, 'recent': recent}
+
+
+def _login_last_ts(conn, field, value):
+    row = db.one(conn.execute(
+        'SELECT MAX(created_at) t FROM login_attempts WHERE %s=? AND success=0' % field, (value,)))
+    return row['t'] or 0
+
+
+@route('POST', r'/api/admin/security/unlock', auth='admin')
+def api_admin_login_unlock(req):
+    """手动解除锁定：传 ip 或 username，清掉对应的失败记录。"""
+    b = req.body or {}
+    ip = (b.get('ip') or '').strip()
+    username = (b.get('username') or '').strip()
+    need(ip or username, '请指定要解锁的 IP 或账号')
+    with db.get_conn() as conn:
+        n = 0
+        if ip:
+            n += conn.execute('DELETE FROM login_attempts WHERE ip=? AND success=0', (ip,)).rowcount
+        if username:
+            n += conn.execute('DELETE FROM login_attempts WHERE username=? AND success=0',
+                              (username,)).rowcount
+        return {'cleared': n}
+
+
 @route('GET', r'/api/admin/settings', auth='admin')
 def api_admin_settings_get(req):
     with db.get_conn() as conn:
@@ -2575,7 +2696,8 @@ def api_admin_settings_get(req):
 def api_admin_settings(req):
     allowed = {'site_name', 'site_subtitle', 'registration_open', 'auto_approve',
                'difficulty_points', 'footer_text', 'judge_workers', 'judge_python',
-               'plagiarism_threshold'}
+               'plagiarism_threshold', 'login_guard', 'login_ip_limit',
+               'login_user_limit', 'login_lock_seconds'}
     body = req.body or {}
     # 评测解释器：留空表示跟随服务解释器；填了就必须是个真实存在的文件
     py = (body.get('judge_python') or '').strip()

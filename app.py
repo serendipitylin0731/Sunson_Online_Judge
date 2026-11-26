@@ -50,6 +50,7 @@ class Req:
         self.files = {}
         self.user = None
         self.token = None
+        self.ip = ''
         self.set_cookie = None
         self.clear_cookie = False
 
@@ -133,7 +134,7 @@ def parse_multipart(body, content_type):
 
 
 # ---------------------------------------------------------------- 核心分发
-def dispatch(method, target, headers, raw_body):
+def dispatch(method, target, headers, raw_body, client_ip=''):
     """处理一个请求，返回 Resp。
 
     method  —— 'GET' / 'POST' / ...
@@ -156,6 +157,7 @@ def dispatch(method, target, headers, raw_body):
         return serve_static(path)
 
     req = Req()
+    req.ip = client_ip or ''
     req.method = method
     req.path = path
     req.query = query
@@ -291,7 +293,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             headers = {k.lower(): v for k, v in self.headers.items()}
             body = self._read_body()
-            self._write(dispatch(method, self.path, headers, body))
+            self._write(dispatch(method, self.path, headers, body,
+                                self.client_address[0] if self.client_address else ''))
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception:
@@ -353,7 +356,8 @@ def build_flask_app():
         headers = {k.lower(): v for k, v in request.headers.items()}
         body = request.get_data(cache=False)
         method = 'GET' if request.method == 'HEAD' else request.method
-        resp = dispatch(method, request.full_path, headers, body)
+        resp = dispatch(method, request.full_path, headers, body,
+                        request.remote_addr or '')
         r = Response(resp.body, status=resp.status, content_type=resp.content_type)
         r.headers['Cache-Control'] = 'no-store'
         r.headers['X-Content-Type-Options'] = 'nosniff'
