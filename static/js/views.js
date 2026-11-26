@@ -179,7 +179,7 @@
           </div>
           <div class="flex" style="gap:6px;flex-wrap:wrap;margin-top:12px">
             <span class="small muted" style="margin-right:2px">标签</span>
-            ${tags.slice(0, 14).map((t) => `<span class="chip ${st.tag === t ? 'on' : ''}" onclick="V.pTag('${t}')">${t}</span>`).join('')}
+            ${tags.map((t) => `<span class="chip ${st.tag === t ? 'on' : ''}" onclick="V.pTag('${t}')">${t}</span>`).join('')}
           </div>
         </div>
       </div>
