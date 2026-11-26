@@ -1,0 +1,1395 @@
+/* ============================================================
+   星火 OJ — 页面视图（二）：资料 / 积分 / 商城 / 个人中心 / 管理后台
+   ============================================================ */
+(function () {
+  'use strict';
+  const A = App, V = window.V;
+  const view = () => document.getElementById('view');
+
+  function emptyBox(txt, sub, ico) {
+    return `<div class="empty"><div class="ico">${ico || '📭'}</div><b>${A.esc(txt)}</b>
+      ${sub ? `<p>${A.esc(sub)}</p>` : ''}</div>`;
+  }
+  function fmtSize(n) {
+    if (!n) return '—';
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1024 / 1024).toFixed(1) + ' MB';
+  }
+  function extIcon(name) {
+    const e = (name || '').split('.').pop().toLowerCase();
+    if (['pdf'].includes(e)) return '📕';
+    if (['doc', 'docx'].includes(e)) return '📘';
+    if (['xls', 'xlsx', 'csv'].includes(e)) return '📗';
+    if (['ppt', 'pptx'].includes(e)) return '📙';
+    if (['zip', 'rar', '7z'].includes(e)) return '🗜️';
+    if (['py', 'ipynb', 'md', 'txt', 'c', 'cpp', 'java'].includes(e)) return '📄';
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(e)) return '🖼️';
+    return '📎';
+  }
+
+  // ============================================================ 资料
+  V.rState = { keyword: '', category: '' };
+
+  V.resources = async function () {
+    A.setCrumb([{ t: '资料' }]);
+    const d = await A.get('/api/resources');
+    const st = V.rState;
+    const cats = ['', ...(d.categories || [])];
+    const items = d.items.filter((r) => {
+      const kw = st.keyword.toLowerCase();
+      return (!st.category || r.category === st.category) &&
+        (!kw || (r.title + r.description).toLowerCase().includes(kw));
+    });
+
+    view().innerHTML = `
+      <div class="page-head">
+        <div><h1>学习资料</h1><p>课件、题解、模板等教学资源，管理员可直接上传文件或收藏链接</p></div>
+        <div class="right">${A.isAdmin() ? '<button class="btn btn-primary" onclick="V.uploadResource()">+ 上传资料</button>' : ''}</div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px"><div class="card-body" style="padding:12px 16px">
+        <div class="flex" style="gap:10px;flex-wrap:wrap">
+          <div class="search-box" style="flex:1;max-width:320px">${A.icon('search', 15)}
+            <input class="input" id="rKw" placeholder="搜索资料，回车确认…" value="${A.esc(st.keyword)}"
+              onchange="V.rSearch(this.value)" onkeydown="if(event.key==='Enter')V.rSearch(this.value)"></div>
+          <div class="flex" style="gap:6px;flex-wrap:wrap">
+            ${cats.map((c) => `<span class="chip ${st.category === c ? 'on' : ''}"
+              onclick="V.rState.category='${c}';V.resources()">${c || '全部'}</span>`).join('')}
+          </div>
+        </div>
+      </div></div>
+
+      ${items.length ? `<div class="grid grid-3">${items.map((r) => `
+        <div class="card card-hover" style="display:flex;flex-direction:column">
+          <div class="card-body" style="padding:16px;display:flex;flex-direction:column;gap:8px;flex:1">
+            <div class="flex">
+              <span style="font-size:22px">${r.kind === 'link' ? '🔗' : extIcon(r.orig_name || r.title)}</span>
+              <span class="badge">${A.esc(r.category)}</span>
+              <span class="right small muted">${r.kind === 'link' ? '外链' : fmtSize(r.size)}</span>
+            </div>
+            <div style="font-weight:650;font-size:14px;line-height:1.45">${A.esc(r.title)}</div>
+            <div class="small muted" style="flex:1;line-height:1.6">${A.esc(r.description || '暂无描述')}</div>
+            <div class="flex small muted">
+              <span>${A.esc(r.uploader || '管理员')}</span>
+              <span class="right">${A.fmtTime(r.created_at)}</span>
+            </div>
+            <div class="flex">
+              <a class="btn btn-sm btn-primary" href="/api/resources/${r.id}/download"
+                 ${r.kind === 'link' ? 'target="_blank" rel="noopener"' : ''}>
+                ${r.kind === 'link' ? '打开链接' : '下载文件'}</a>
+              <span class="small muted">${r.downloads} 次获取</span>
+              ${A.isAdmin() ? `<button class="btn btn-sm btn-ghost right" style="color:#dc2626"
+                onclick="V.delResource(${r.id})">删除</button>` : ''}
+            </div>
+          </div>
+        </div>`).join('')}</div>`
+        : `<div class="card"><div class="card-body">${emptyBox('没有资料', '管理员可以在右上角上传', '📚')}</div></div>`}`;
+  };
+
+  V.rSearch = function (v) {
+    V.rState.keyword = (v || '').trim();
+    V.resources();
+  };
+
+  V.uploadResource = function () {
+    A.modal({
+      title: '上传资料',
+      body: `
+        <div class="tabs pill" id="rsKind">
+          <button class="tab on" data-k="file" onclick="V.rsKind('file')">上传文件</button>
+          <button class="tab" data-k="link" onclick="V.rsKind('link')">收藏链接</button>
+        </div>
+        <div class="field"><label class="label">标题 <span class="req">*</span></label>
+          <input class="input" id="rsTitle" placeholder="例如：第 3 章 循环结构课件"></div>
+        <div class="form-grid">
+          <div class="field"><label class="label">分类</label>
+            <input class="input" id="rsCat" value="学习资料" placeholder="学习资料 / 课件 / 题解…"></div>
+          <div class="field" id="rsFileWrap"><label class="label">文件</label>
+            <input class="input" type="file" id="rsFile"></div>
+          <div class="field" id="rsUrlWrap" style="display:none"><label class="label">链接地址</label>
+            <input class="input" id="rsUrl" placeholder="https://…"></div>
+        </div>
+        <div class="field"><label class="label">描述</label>
+          <textarea class="textarea" id="rsDesc" rows="3" placeholder="简单说明这份资料的内容"></textarea></div>`,
+      footer: `<button class="btn" onclick="App.closeModal()">取消</button>
+               <button class="btn btn-primary" onclick="V.doUploadResource()">保存</button>`,
+    });
+    V._rsKind = 'file';
+  };
+
+  V.rsKind = function (k) {
+    V._rsKind = k;
+    document.querySelectorAll('#rsKind .tab').forEach((t) => t.classList.toggle('on', t.dataset.k === k));
+    document.getElementById('rsFileWrap').style.display = k === 'file' ? '' : 'none';
+    document.getElementById('rsUrlWrap').style.display = k === 'link' ? '' : 'none';
+  };
+
+  V.doUploadResource = async function () {
+    const fd = new FormData();
+    fd.append('title', document.getElementById('rsTitle').value.trim());
+    fd.append('category', document.getElementById('rsCat').value.trim() || '学习资料');
+    fd.append('description', document.getElementById('rsDesc').value.trim());
+    fd.append('kind', V._rsKind);
+    if (V._rsKind === 'file') {
+      const f = document.getElementById('rsFile').files[0];
+      if (!f) return A.toast('请选择文件', 'err');
+      fd.append('file', f);
+    } else {
+      fd.append('url', document.getElementById('rsUrl').value.trim());
+    }
+    try {
+      await A.api('POST', '/api/admin/resources', fd);
+      A.closeModal(); A.toast('已保存'); V.resources();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  V.delResource = async function (id) {
+    if (!(await A.confirm('删除后文件也会一并删除，确定吗？', { danger: true, okText: '删除' }))) return;
+    await A.del('/api/admin/resources/' + id);
+    A.toast('已删除'); V.resources();
+  };
+
+  // ============================================================ 积分
+  V.pointsTab = 'log';
+  V.points = async function () {
+    A.setCrumb([{ t: '积分与排行' }]);
+    if (!A.user) {
+      const rank = await A.get('/api/points/rank');
+      view().innerHTML = `<div class="page-head"><div><h1>积分排行榜</h1>
+        <p>登录后可查看自己的积分明细</p></div></div>
+        ${V.rankTable(rank)}`;
+      return;
+    }
+    const [log, rank] = await Promise.all([
+      A.get('/api/points/log?page=1&page_size=30'),
+      A.get('/api/points/rank'),
+    ]);
+    const u = A.user;
+    const nextLevel = (A.meta.levels || []).find((l) => l.threshold > u.points);
+
+    view().innerHTML = `
+      <div class="page-head"><div><h1>积分与排行</h1>
+        <p>通过题目、完成作业、参加竞赛都能获得积分，积分可在商城兑换奖品</p></div></div>
+
+      <div class="grid" style="grid-template-columns:1.4fr 1fr 1fr;margin-bottom:18px">
+        <div class="card" style="background:linear-gradient(135deg,#fffbeb,#fff7ed);border-color:#fde68a">
+          <div class="card-body" style="padding:20px">
+            <div class="small" style="color:#92400e">我的积分</div>
+            <div style="font-size:34px;font-weight:750;letter-spacing:-.03em;color:#b45309;line-height:1.2">${u.points}</div>
+            <div class="small" style="color:#a16207">${A.esc(u.level)}${nextLevel ? ' · 距 ' + nextLevel.name + ' 还差 ' + (nextLevel.threshold - u.points) + ' 分' : ' · 已满级'}</div>
+            <a class="btn btn-sm" style="margin-top:12px" href="#/mall">去积分商城 →</a>
+          </div>
+        </div>
+        <div class="card"><div class="card-body" style="padding:20px">
+          <div class="small muted">累计获得</div>
+          <div style="font-size:26px;font-weight:700;color:#15803d">+${log.earned}</div>
+          <div class="small muted" style="margin-top:6px">共 ${log.total} 条积分记录</div>
+        </div></div>
+        <div class="card"><div class="card-body" style="padding:20px">
+          <div class="small muted">累计消耗</div>
+          <div style="font-size:26px;font-weight:700;color:#b45309">${log.spent}</div>
+          <div class="small muted" style="margin-top:6px">兑换记录见商城页面</div>
+        </div></div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab ${V.pointsTab === 'log' ? 'on' : ''}" onclick="V.pointsTab='log';V.points()">积分明细</button>
+        <button class="tab ${V.pointsTab === 'rank' ? 'on' : ''}" onclick="V.pointsTab='rank';V.points()">排行榜</button>
+      </div>
+      ${V.pointsTab === 'log' ? (log.items.length ? `<div class="card"><div class="table-wrap"><table class="tbl">
+        <thead><tr><th>时间</th><th>说明</th><th class="num">变动</th><th class="num">余额</th></tr></thead>
+        <tbody>${log.items.map((l) => `<tr>
+          <td class="small muted">${A.fmtDate(l.created_at)}</td>
+          <td>${A.esc(l.reason)}</td>
+          <td class="num" style="color:${l.delta > 0 ? '#15803d' : '#dc2626'};font-weight:600">
+            ${l.delta > 0 ? '+' : ''}${l.delta}</td>
+          <td class="num muted">${l.balance}</td>
+        </tr>`).join('')}</tbody></table></div></div>`
+        : `<div class="card"><div class="card-body">${emptyBox('还没有积分记录', '去做几道题吧', '🌱')}</div></div>`)
+        : V.rankTable(rank)}`;
+  };
+
+  V.rankTable = function (rank) {
+    if (!rank.length) return `<div class="card"><div class="card-body">${emptyBox('还没有排行数据')}</div></div>`;
+    return `<div class="card">
+      <div class="card-head"><h3>积分排行榜</h3><div class="right small muted">前 ${rank.length} 名</div></div>
+      <div class="table-wrap"><table class="tbl">
+        <thead><tr><th style="width:70px">名次</th><th>用户</th><th>等级</th>
+          <th class="num" style="width:100px">通过题数</th><th class="num" style="width:100px">积分</th></tr></thead>
+        <tbody>${rank.map((u) => `<tr>
+          <td><span class="medal ${u.rank <= 3 ? 'm' + u.rank : ''}">${u.rank}</span></td>
+          <td><div class="flex"><span class="avatar sm">${A.esc(A.initials(u.display_name))}</span>
+            <div><div class="cell-title">${A.esc(u.display_name)}</div>
+            <div class="cell-sub">@${A.esc(u.username)}</div></div></div></td>
+          <td class="small muted">${A.esc(u.level)}</td>
+          <td class="num small">${u.solved}</td>
+          <td class="num"><b style="color:#b45309">${u.points}</b></td>
+        </tr>`).join('')}</tbody></table></div></div>`;
+  };
+
+  // ============================================================ 商城
+  V.mall = async function () {
+    A.setCrumb([{ t: '积分商城' }]);
+    const [items, redemptions] = await Promise.all([
+      A.get('/api/mall'),
+      A.user ? A.get('/api/redemptions') : Promise.resolve([]),
+    ]);
+    const myPoints = A.user ? A.user.points : 0;
+
+    view().innerHTML = `
+      <div class="page-head">
+        <div><h1>积分商城</h1><p>用积分兑换奖品，兑换后凭记录找管理员领取</p></div>
+        <div class="right">
+          ${A.user ? `<span class="pts-chip">🪙 ${myPoints} <small>可用积分</small></span>` : '<a class="btn btn-primary btn-sm" href="#/login">登录后兑换</a>'}
+          ${A.isAdmin() ? '<button class="btn btn-primary" onclick="V.adminNewItem()">+ 添加商品</button>' : ''}
+        </div>
+      </div>
+
+      ${items.length ? `<div class="grid grid-auto">${items.map((it) => {
+        const out = it.stock === 0;
+        const afford = A.user && myPoints >= it.cost;
+        return `<div class="card mall-card">
+          <div class="mall-cover">${it.icon || '🎁'}</div>
+          <div class="mall-body">
+            <div class="flex"><span class="mall-name">${A.esc(it.name)}</span>
+              ${it.stock >= 0 ? `<span class="badge right">余 ${it.stock}</span>` : '<span class="badge right">不限量</span>'}</div>
+            <div class="mall-desc">${A.esc(it.description || '')}</div>
+            <div class="mall-foot">
+              <span class="cost">🪙 ${it.cost}<small>积分</small></span>
+              <div class="right flex" style="gap:6px">
+                ${A.isAdmin() ? `<button class="btn btn-sm btn-ghost" onclick="V.adminEditItem(${it.id})">编辑</button>` : ''}
+                <button class="btn btn-sm ${afford && !out ? 'btn-primary' : ''}" ${(!A.user || out) ? 'disabled' : ''}
+                  onclick="V.redeem(${it.id}, '${A.esc(it.name)}', ${it.cost})">
+                  ${out ? '已兑完' : (A.user ? (afford ? '兑换' : '积分不足') : '登录兑换')}</button>
+              </div>
+            </div>
+          </div>
+        </div>`;
+      }).join('')}</div>` : `<div class="card"><div class="card-body">${emptyBox('商城还没有商品', '管理员可以在右上角添加', '🎁')}</div></div>`}
+
+      ${A.user ? `<div class="card" style="margin-top:20px">
+        <div class="card-head"><h3>我的兑换记录</h3></div>
+        ${redemptions.length ? `<div class="table-wrap"><table class="tbl">
+          <thead><tr><th>商品</th><th class="num">数量</th><th class="num">花费</th><th>状态</th><th>时间</th><th>备注</th></tr></thead>
+          <tbody>${redemptions.map((r) => `<tr>
+            <td class="cell-title">${A.esc(r.item_name)}</td>
+            <td class="num">${r.count}</td>
+            <td class="num">${r.cost}</td>
+            <td>${V.redStatus(r.status)}</td>
+            <td class="small muted">${A.fmtDate(r.created_at)}</td>
+            <td class="small muted">${A.esc(r.admin_note || r.note || '—')}</td>
+          </tr>`).join('')}</tbody></table></div>`
+          : `<div class="card-body">${emptyBox('还没有兑换记录', '攒够积分来换点东西吧', '🧾')}</div>`}
+      </div>` : ''}`;
+  };
+
+  V.redStatus = function (s) {
+    return { pending: '<span class="badge warn">待处理</span>', approved: '<span class="badge info">已受理</span>',
+      delivered: '<span class="badge ok">已领取</span>', rejected: '<span class="badge err">已驳回（积分退回）</span>' }[s] || s;
+  };
+
+  V.redeem = async function (id, name, cost) {
+    if (!A.user) return A.go('#/login');
+    const ok = await A.confirm(`确定用 <b>${cost}</b> 积分兑换「${A.esc(name)}」吗？<br>
+      <span class="small muted">兑换后积分立即扣除，请到管理员处领取实物。</span>`,
+      { title: '确认兑换', okText: '确认兑换' });
+    if (!ok) return;
+    try {
+      const r = await A.post(`/api/mall/${id}/redeem`, { count: 1 });
+      A.user.points = r.points;
+      A.renderTop(); A.renderSide();
+      A.toast(r.message);
+      V.mall();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  // ============================================================ 个人中心
+  V.profileTab = 'subs';
+  V.profile = async function () {
+    if (!A.requireLogin()) return;
+    const d = await A.refreshMe();
+    const u = d.user, st = d.stats;
+    A.setCrumb([{ t: '个人中心' }]);
+    const tab = V.profileTab;
+
+    view().innerHTML = `
+      <div class="card" style="margin-bottom:18px">
+        <div class="card-body" style="padding:22px 24px;display:flex;gap:18px;align-items:center;flex-wrap:wrap">
+          <span class="avatar lg">${A.esc(A.initials(u.display_name))}</span>
+          <div style="flex:1;min-width:180px">
+            <div class="flex" style="gap:8px">
+              <h1 style="font-size:20px">${A.esc(u.display_name)}</h1>
+              ${u.role === 'admin' ? '<span class="badge primary">管理员</span>' : ''}
+              <span class="badge" style="background:#fffbeb;color:#b45309">${A.esc(u.level)}</span>
+            </div>
+            <div class="small muted" style="margin-top:3px">@${A.esc(u.username)} · 注册于 ${A.fmtDate(u.created_at)}</div>
+            <div class="small" style="margin-top:6px;color:#4b5563">${A.esc(u.bio || '这个人很懒，什么都没写。')}</div>
+          </div>
+          <div class="flex" style="gap:22px">
+            <div style="text-align:center"><div style="font-size:20px;font-weight:700">${st.solved}</div><div class="small muted">通过题目</div></div>
+            <div style="text-align:center"><div style="font-size:20px;font-weight:700">${st.submissions}</div><div class="small muted">提交次数</div></div>
+            <div style="text-align:center"><div style="font-size:20px;font-weight:700;color:#b45309">${u.points}</div><div class="small muted">积分</div></div>
+            <div style="text-align:center"><div style="font-size:20px;font-weight:700">#${st.rank}</div><div class="small muted">排名</div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab ${tab === 'subs' ? 'on' : ''}" onclick="V.profileTab='subs';V.profile()">我的提交</button>
+        <button class="tab ${tab === 'red' ? 'on' : ''}" onclick="V.profileTab='red';V.profile()">我的兑换</button>
+        <button class="tab ${tab === 'set' ? 'on' : ''}" onclick="V.profileTab='set';V.profile()">账号设置</button>
+      </div>
+      <div id="pfBody"></div>`;
+
+    const box = document.getElementById('pfBody');
+    if (tab === 'subs') {
+      const subs = await A.get('/api/submissions?mine=1&page_size=20');
+      box.innerHTML = subs.items.length ? `<div class="card"><div class="table-wrap"><table class="tbl">
+        <thead><tr><th>#</th><th>状态</th><th>题目</th><th class="num">得分</th><th class="num">耗时</th><th class="num">时间</th></tr></thead>
+        <tbody>${subs.items.map((s) => `<tr class="row-link" onclick="App.go('#/submission/${s.id}')">
+          <td class="mono small muted">${s.id}</td><td>${A.statusBadge(s.status)}</td>
+          <td class="cell-title">${A.esc(s.problem_title)}</td>
+          <td class="num small">${s.score}</td><td class="num">${A.timeBadge(s.time_used)}</td>
+          <td class="num small muted">${A.fmtDate(s.created_at)}</td></tr>`).join('')}</tbody></table></div>
+        <div style="padding:12px 16px"><a class="btn btn-sm" href="#/submissions">查看全部记录</a></div></div>`
+        : `<div class="card"><div class="card-body">${emptyBox('还没有提交记录', '去题库挑一道题吧', '📝')}</div></div>`;
+    }
+
+    if (tab === 'red') {
+      const rs = await A.get('/api/redemptions');
+      box.innerHTML = rs.length ? `<div class="card"><div class="table-wrap"><table class="tbl">
+        <thead><tr><th>商品</th><th class="num">数量</th><th class="num">花费</th><th>状态</th><th>时间</th><th>备注</th></tr></thead>
+        <tbody>${rs.map((r) => `<tr><td class="cell-title">${A.esc(r.item_name)}</td>
+          <td class="num">${r.count}</td><td class="num">${r.cost}</td>
+          <td>${V.redStatus(r.status)}</td><td class="small muted">${A.fmtDate(r.created_at)}</td>
+          <td class="small muted">${A.esc(r.admin_note || r.note || '—')}</td></tr>`).join('')}</tbody></table></div></div>`
+        : `<div class="card"><div class="card-body">${emptyBox('还没有兑换记录', '', '🧾')}</div></div>`;
+    }
+
+    if (tab === 'set') {
+      box.innerHTML = `<div class="grid grid-2">
+        <div class="card"><div class="card-head"><h3>个人资料</h3></div>
+          <div class="card-body">
+            <div class="field"><label class="label">昵称</label>
+              <input class="input" id="pfName" value="${A.esc(u.display_name)}"></div>
+            <div class="field"><label class="label">邮箱</label>
+              <input class="input" id="pfMail" value="${A.esc(u.email || '')}" placeholder="选填"></div>
+            <div class="field"><label class="label">个性签名</label>
+              <textarea class="textarea" id="pfBio" rows="3" placeholder="介绍一下自己">${A.esc(u.bio || '')}</textarea></div>
+            <button class="btn btn-primary" onclick="V.saveProfile()">保存资料</button>
+          </div></div>
+
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div class="card"><div class="card-head"><h3>修改密码</h3></div>
+            <div class="card-body">
+              <div class="field"><label class="label">原密码</label>
+                <input class="input" type="password" id="pwOld" autocomplete="current-password"></div>
+              <div class="field"><label class="label">新密码</label>
+                <input class="input" type="password" id="pwNew" autocomplete="new-password" placeholder="至少 6 位"></div>
+              <div class="field"><label class="label">确认新密码</label>
+                <input class="input" type="password" id="pwNew2" autocomplete="new-password"></div>
+              <button class="btn btn-primary" onclick="V.savePassword()">更新密码</button>
+              ${u.role === 'admin' ? '<div class="hint" style="color:#b45309">你是管理员，默认密码 admin123 请务必修改。</div>' : ''}
+            </div></div>
+          <div class="card"><div class="card-body">
+            <button class="btn btn-danger" onclick="V.logout()">退出登录</button>
+          </div></div>
+        </div>
+      </div>`;
+    }
+  };
+
+  V.saveProfile = async function () {
+    try {
+      const r = await A.post('/api/auth/profile', {
+        display_name: document.getElementById('pfName').value.trim(),
+        email: document.getElementById('pfMail').value.trim(),
+        bio: document.getElementById('pfBio').value.trim(),
+      });
+      A.user = r.user; A.renderTop(); A.renderSide();
+      A.toast('资料已保存'); V.profile();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  V.savePassword = async function () {
+    const oldp = document.getElementById('pwOld').value;
+    const np = document.getElementById('pwNew').value;
+    const np2 = document.getElementById('pwNew2').value;
+    if (np !== np2) return A.toast('两次输入的新密码不一致', 'err');
+    try {
+      await A.post('/api/auth/password', { old_password: oldp, new_password: np });
+      A.toast('密码已更新');
+      document.getElementById('pwOld').value = '';
+      document.getElementById('pwNew').value = '';
+      document.getElementById('pwNew2').value = '';
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  V.logout = async function () {
+    if (!(await A.confirm('确定要退出登录吗？'))) return;
+    try { await A.post('/api/auth/logout'); } catch (e) {}
+    A.user = null; A.renderTop(); A.renderSide();
+    A.go('#/'); location.reload();
+  };
+
+  // ============================================================
+  // 管理后台
+  // ============================================================
+  V.adminTab = 'overview';
+  const ATABS = [
+    ['overview', '概览', 'chart'], ['problems', '题目', 'list'], ['users', '用户', 'user'],
+    ['contests', '竞赛', 'trophy'], ['assignments', '作业', 'clip'], ['resources', '资料', 'book'],
+    ['mall', '商城', 'gift'], ['redemptions', '兑换处理', 'coin'], ['settings', '设置', 'shield'],
+  ];
+
+  V.admin = async function () {
+    if (!A.requireLogin()) return;
+    if (!A.isAdmin()) {
+      view().innerHTML = `<div class="card"><div class="card-body">${emptyBox('需要管理员权限', '', '🔒')}</div></div>`;
+      return;
+    }
+    A.setCrumb([{ t: '管理后台' }]);
+    view().innerHTML = `
+      <div class="page-head"><div><h1>管理后台</h1><p>维护题库、竞赛、作业、资料与积分商城</p></div>
+        <div class="right small muted">当前管理员：${A.esc(A.user.display_name)}</div></div>
+      <div class="tabs pill" style="flex-wrap:wrap">
+        ${ATABS.map(([k, t]) => `<button class="tab ${V.adminTab === k ? 'on' : ''}"
+          onclick="V.adminTab='${k}';V.admin()">${t}</button>`).join('')}
+      </div>
+      <div id="adBody"><div style="padding:40px;text-align:center;color:#9aa3b5">加载中…</div></div>`;
+    const fns = {
+      overview: V.adOverview, problems: V.adProblems, users: V.adUsers,
+      contests: V.adContests, assignments: V.adAssignments, resources: V.adResources,
+      mall: V.adMall, redemptions: V.adRedemptions, settings: V.adSettings,
+    };
+    await (fns[V.adminTab] || V.adOverview)();
+  };
+
+  // ---------- 概览
+  V.adOverview = async function () {
+    const d = await A.get('/api/admin/overview');
+    const s = d.stats;
+    const box = document.getElementById('adBody');
+    const statusName = { AC: '通过', WA: '答案错误', TLE: '超时', RE: '运行错误', CE: '语法错误', PD: '等待' };
+    const maxC = Math.max(1, ...d.by_status.map((x) => x.c));
+    box.innerHTML = `
+      <div class="grid grid-4" style="margin-bottom:18px">
+        <div class="stat"><div class="ico">${A.icon('user', 19)}</div><div><b>${s.users}</b><span>注册用户${s.pending_users ? ' · ' + s.pending_users + ' 待审核' : ''}</span></div></div>
+        <div class="stat"><div class="ico">${A.icon('list', 19)}</div><div><b>${s.problems}</b><span>题目</span></div></div>
+        <div class="stat"><div class="ico">${A.icon('code', 19)}</div><div><b>${s.submissions}</b><span>提交（近 24h ${s.today_submissions}）</span></div></div>
+        <div class="stat"><div class="ico">${A.icon('gift', 19)}</div><div><b>${s.pending_redemptions}</b><span>待处理兑换</span></div></div>
+      </div>
+      ${s.pending_users ? `<div class="card" style="margin-bottom:18px;border-color:#fde68a;background:#fffdf5">
+        <div class="card-body" style="padding:14px 18px">
+          <span class="badge warn">待处理</span> 有 <b>${s.pending_users}</b> 个注册申请等待审核
+          <button class="btn btn-sm btn-primary" style="margin-left:10px" onclick="V.adminTab='users';V.admin()">去审核</button>
+        </div></div>` : ''}
+      <div class="grid grid-2">
+        <div class="card"><div class="card-head"><h3>评测状态分布</h3></div>
+          <div class="card-body">
+            ${d.by_status.length ? d.by_status.map((x) => `<div style="margin-bottom:10px">
+              <div class="flex small"><span>${statusName[x.status] || x.status}</span>
+                <span class="right muted">${x.c}</span></div>
+              <div class="progress" style="margin-top:4px"><i style="width:${Math.round(x.c / maxC * 100)}%"></i></div>
+            </div>`).join('') : '<p class="muted small">暂无数据</p>'}
+          </div></div>
+        <div class="card"><div class="card-head"><h3>最近提交</h3></div>
+          <div class="table-wrap"><table class="tbl">
+            <thead><tr><th>状态</th><th>题目</th><th>用户</th><th class="num">时间</th></tr></thead>
+            <tbody>${d.recent.map((r) => `<tr class="row-link" onclick="App.go('#/submission/${r.id}')">
+              <td>${A.statusBadge(r.status)}</td><td class="cell-title">${A.esc(r.problem_title)}</td>
+              <td class="small">${A.esc(r.display_name)}</td>
+              <td class="num small muted">${A.fmtTime(r.created_at)}</td></tr>`).join('')}</tbody>
+          </table></div></div>
+      </div>`;
+  };
+
+  // ---------- 题目管理
+  V.adProblems = async function () {
+    const d = await A.get('/api/problems?page_size=100');
+    const box = document.getElementById('adBody');
+    box.innerHTML = `
+      <div class="flex" style="margin-bottom:14px">
+        <span class="small muted">共 ${d.total} 道题（含隐藏与比赛题）</span>
+        <button class="btn btn-primary btn-sm right" onclick="V.adminNewProblem()">+ 新建题目</button>
+      </div>
+      <div class="card"><div class="table-wrap"><table class="tbl">
+        <thead><tr><th style="width:60px">ID</th><th>标题</th><th style="width:120px">难度</th>
+          <th style="width:130px">状态</th><th class="num" style="width:100px">提交</th>
+          <th class="num" style="width:80px">通过</th><th style="width:150px"></th></tr></thead>
+        <tbody>${d.items.map((p) => `<tr>
+          <td class="mono small muted">${p.id}</td>
+          <td class="cell-title">${A.esc(p.title)}
+            <div class="tag-list">${p.tags.map((t) => `<span class="tag">${A.esc(t)}</span>`).join('')}</div></td>
+          <td>${A.diffBadge(p.difficulty)}</td>
+          <td>${p.visible ? '<span class="badge ok">公开</span>' : '<span class="badge">隐藏</span>'}
+            ${p.contest_only ? '<span class="badge info">仅比赛</span>' : ''}</td>
+          <td class="num small">${p.submit_count}</td>
+          <td class="num small">${p.ac_count}</td>
+          <td class="num">
+            <button class="btn btn-sm" onclick="V.adminEditProblem(${p.id})">编辑</button>
+            <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adminDelProblem(${p.id})">删除</button>
+          </td></tr>`).join('')}</tbody>
+      </table></div></div>`;
+  };
+
+  V.adminDelProblem = async function (id) {
+    if (!(await A.confirm('删除题目会同时删除测试数据，确定吗？', { danger: true, okText: '删除' }))) return;
+    await A.del('/api/admin/problems/' + id);
+    A.toast('已删除'); V.admin();
+  };
+
+  // ---------- 题目表单
+  V.adminNewProblem = function () {
+    V.pf = {
+      id: null, title: '', difficulty: '入门', tags: [], time_limit: 1000, memory_limit: 256,
+      visible: true, contest_only: false, description: '', input_desc: '', output_desc: '',
+      hint: '', source: '', samples: [{ input: '', output: '' }], testcases: [{ input: '', output: '' }],
+    };
+    V.openProblemForm();
+  };
+
+  V.adminEditProblem = async function (id) {
+    const p = await A.get('/api/admin/problems/' + id);
+    V.pf = {
+      id: p.id, title: p.title, difficulty: p.difficulty, tags: p.tags || [],
+      time_limit: p.time_limit, memory_limit: p.memory_limit,
+      visible: !!p.visible, contest_only: !!p.contest_only,
+      description: p.description, input_desc: p.input_desc, output_desc: p.output_desc,
+      hint: p.hint, source: p.source,
+      samples: (p.samples && p.samples.length) ? p.samples : [{ input: '', output: '' }],
+      testcases: (p.testcases && p.testcases.length) ? p.testcases : [{ input: '', output: '' }],
+    };
+    V.openProblemForm();
+  };
+
+  V.openProblemForm = function () {
+    const f = V.pf;
+    A.modal({
+      title: (f.id ? '编辑题目 #' + f.id : '新建题目'),
+      size: 'lg',
+      body: V.problemFormHtml(),
+      footer: `<button class="btn" onclick="App.closeModal()">取消</button>
+        <button class="btn btn-primary" onclick="V.saveProblem()">保存题目</button>`,
+    });
+  };
+
+  V.problemFormHtml = function () {
+    const f = V.pf;
+    const diffs = (A.meta && A.meta.difficulties) || [];
+    const tags = (A.meta && A.meta.tags) || [];
+    return `
+      <div class="form-grid">
+        <div class="field"><label class="label">标题 <span class="req">*</span></label>
+          <input class="input" id="fTitle" value="${A.esc(f.title)}" oninput="V.pf.title=this.value"></div>
+        <div class="form-grid">
+          <div class="field"><label class="label">难度</label>
+            <select class="select" onchange="V.pf.difficulty=this.value">
+              ${diffs.map((d) => `<option ${d === f.difficulty ? 'selected' : ''}>${d}</option>`).join('')}
+            </select></div>
+          <div class="field"><label class="label">来源</label>
+            <input class="input" value="${A.esc(f.source)}" placeholder="如：课后练习" oninput="V.pf.source=this.value"></div>
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label class="label">时间限制 (ms)</label>
+          <input class="input" type="number" value="${f.time_limit}" oninput="V.pf.time_limit=+this.value"></div>
+        <div class="field"><label class="label">内存限制 (MB)</label>
+          <input class="input" type="number" value="${f.memory_limit}" oninput="V.pf.memory_limit=+this.value"></div>
+      </div>
+      <div class="field"><label class="label">标签</label>
+        <div class="flex" style="gap:6px;flex-wrap:wrap">
+          ${tags.map((t) => `<span class="chip ${f.tags.includes(t) ? 'on' : ''}" data-tag="${A.esc(t)}"
+            onclick="V.pfToggleTag(this)">${A.esc(t)}</span>`).join('')}
+        </div></div>
+      <div class="flex" style="gap:18px;margin-bottom:14px">
+        <label class="check"><input type="checkbox" ${f.visible ? 'checked' : ''}
+          onchange="V.pf.visible=this.checked"> 公开到题库</label>
+        <label class="check"><input type="checkbox" ${f.contest_only ? 'checked' : ''}
+          onchange="V.pf.contest_only=this.checked"> 仅比赛可见</label>
+      </div>
+
+      <div class="field"><label class="label">题目描述</label>
+        <textarea class="textarea" rows="5" placeholder="支持 Markdown，用 $a$ 表示数学符号"
+          oninput="V.pf.description=this.value">${A.esc(f.description)}</textarea></div>
+      <div class="form-grid">
+        <div class="field"><label class="label">输入格式</label>
+          <textarea class="textarea" rows="3" oninput="V.pf.input_desc=this.value">${A.esc(f.input_desc)}</textarea></div>
+        <div class="field"><label class="label">输出格式</label>
+          <textarea class="textarea" rows="3" oninput="V.pf.output_desc=this.value">${A.esc(f.output_desc)}</textarea></div>
+      </div>
+      <div class="field"><label class="label">提示</label>
+        <textarea class="textarea" rows="2" oninput="V.pf.hint=this.value">${A.esc(f.hint)}</textarea></div>
+
+      <div class="section-title" style="margin-top:20px">样例（展示给学生看）
+        <button class="btn btn-sm" onclick="V.pfAddSample()">+ 添加样例</button></div>
+      ${f.samples.map((s, i) => `<div style="display:grid;grid-template-columns:1fr 1fr 34px;gap:8px;margin-bottom:8px">
+        <textarea class="textarea" rows="2" placeholder="样例输入 ${i + 1}"
+          oninput="V.pf.samples[${i}].input=this.value">${A.esc(s.input)}</textarea>
+        <textarea class="textarea" rows="2" placeholder="样例输出 ${i + 1}"
+          oninput="V.pf.samples[${i}].output=this.value">${A.esc(s.output)}</textarea>
+        <button class="btn btn-sm btn-ghost" style="height:34px;color:#dc2626" onclick="V.pfDelSample(${i})">✕</button>
+      </div>`).join('')}
+
+      <div class="section-title" style="margin-top:20px">测试数据（用于判题，学生看不到）
+        <button class="btn btn-sm" onclick="V.pfAddCase()">+ 添加测试点</button></div>
+      <div class="hint" style="margin-bottom:8px">每个测试点 100% ÷ 数量 计分；输出比对会忽略行尾空格和末尾空行。</div>
+      <div style="max-height:320px;overflow:auto;padding-right:4px">
+      ${f.testcases.map((t, i) => `<div style="display:grid;grid-template-columns:34px 1fr 1fr 34px;gap:8px;margin-bottom:8px;align-items:start">
+        <div class="mono small muted" style="padding-top:8px">#${i + 1}</div>
+        <textarea class="textarea" rows="2" placeholder="输入数据"
+          oninput="V.pf.testcases[${i}].input=this.value">${A.esc(t.input)}</textarea>
+        <textarea class="textarea" rows="2" placeholder="期望输出"
+          oninput="V.pf.testcases[${i}].output=this.value">${A.esc(t.output)}</textarea>
+        <button class="btn btn-sm btn-ghost" style="height:34px;color:#dc2626" onclick="V.pfDelCase(${i})">✕</button>
+      </div>`).join('')}
+      </div>`;
+  };
+
+  V.pfToggleTag = function (el) {
+    const t = el.dataset.tag;
+    const i = V.pf.tags.indexOf(t);
+    if (i >= 0) V.pf.tags.splice(i, 1); else V.pf.tags.push(t);
+    el.classList.toggle('on');
+  };
+  V.pfAddSample = function () { V.pf.samples.push({ input: '', output: '' }); V.refreshPf(); };
+  V.pfDelSample = function (i) { V.pf.samples.splice(i, 1); if (!V.pf.samples.length) V.pf.samples.push({ input: '', output: '' }); V.refreshPf(); };
+  V.pfAddCase = function () { V.pf.testcases.push({ input: '', output: '' }); V.refreshPf(); };
+  V.pfDelCase = function (i) { V.pf.testcases.splice(i, 1); if (!V.pf.testcases.length) V.pf.testcases.push({ input: '', output: '' }); V.refreshPf(); };
+
+  V.refreshPf = function () {
+    const body = document.querySelector('.modal-body');
+    if (!body) return;
+    const scroll = body.scrollTop;
+    body.innerHTML = V.problemFormHtml();
+    body.scrollTop = scroll;
+  };
+
+  V.saveProblem = async function () {
+    const f = V.pf;
+    f.title = (document.getElementById('fTitle') || {}).value || f.title;
+    if (!f.title.trim()) return A.toast('请填写题目标题', 'err');
+    const cases = f.testcases.filter((t) => (t.input || '').length || (t.output || '').length);
+    if (!cases.length) return A.toast('至少需要一个测试点', 'err');
+    const payload = { ...f, testcases: cases };
+    try {
+      if (f.id) await A.put('/api/admin/problems/' + f.id, payload);
+      else await A.post('/api/admin/problems', payload);
+      A.closeModal(); A.toast('题目已保存');
+      await A.refreshMeta();
+      if (A.route.startsWith('/admin')) V.admin(); else A.rerender();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  // ---------- 用户管理
+  V.adUsers = async function () {
+    const kw = V._ukw || '';
+    const list = await A.get('/api/admin/users' + (kw ? '?keyword=' + encodeURIComponent(kw) : ''));
+    const box = document.getElementById('adBody');
+    const pending = list.filter((u) => u.status === 'pending');
+    box.innerHTML = `
+      ${pending.length ? `<div class="card" style="margin-bottom:16px;border-color:#fde68a">
+        <div class="card-head"><h3>待审核注册申请（${pending.length}）</h3></div>
+        <div class="table-wrap"><table class="tbl">
+          <thead><tr><th>用户名</th><th>昵称</th><th>邮箱</th><th>申请时间</th><th class="num"></th></tr></thead>
+          <tbody>${pending.map((u) => `<tr>
+            <td class="mono">${A.esc(u.username)}</td><td>${A.esc(u.display_name)}</td>
+            <td class="small muted">${A.esc(u.email || '—')}</td>
+            <td class="small muted">${A.fmtDate(u.created_at)}</td>
+            <td class="num">
+              <button class="btn btn-sm btn-primary" onclick="V.adUserAct(${u.id},'approve')">通过</button>
+              <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adUserAct(${u.id},'reject')">拒绝</button>
+            </td></tr>`).join('')}</tbody></table></div></div>` : ''}
+
+      <div class="card">
+        <div class="card-head"><h3>全部用户（${list.length}）</h3>
+          <div class="right flex" style="gap:8px">
+            <input class="input" id="uSearch" placeholder="搜索用户名 / 昵称，回车确认"
+              style="height:30px;width:200px" value="${A.esc(kw)}"
+              onkeydown="if(event.key==='Enter')V.adSearchUser(this.value)">
+            <button class="btn btn-sm" onclick="V.importUsers()">批量导入学生</button>
+          </div></div>
+        <div class="table-wrap"><table class="tbl">
+          <thead><tr><th>用户</th><th style="width:110px">角色</th><th style="width:100px">状态</th>
+            <th class="num" style="width:80px">通过</th><th class="num" style="width:80px">积分</th>
+            <th style="width:150px">注册时间</th><th style="width:280px"></th></tr></thead>
+          <tbody>${list.map((u) => `<tr>
+            <td><div class="flex"><span class="avatar sm">${A.esc(A.initials(u.display_name))}</span>
+              <div><div class="cell-title">${A.esc(u.display_name)}</div>
+              <div class="cell-sub">@${A.esc(u.username)}</div></div></div></td>
+            <td>${u.role === 'admin' ? '<span class="badge primary">管理员</span>' : '<span class="badge">学生</span>'}</td>
+            <td>${{ active: '<span class="badge ok">正常</span>', pending: '<span class="badge warn">待审核</span>',
+              banned: '<span class="badge err">已封禁</span>' }[u.status] || u.status}</td>
+            <td class="num small">${u.solved}</td>
+            <td class="num"><b style="color:#b45309">${u.points}</b></td>
+            <td class="small muted">${A.fmtDate(u.created_at)}</td>
+            <td class="num">
+              <button class="btn btn-sm btn-ghost" onclick="V.adAdjust(${u.id},'${A.esc(u.display_name)}')">调积分</button>
+              <button class="btn btn-sm btn-ghost" onclick="V.adResetPw(${u.id})">重置密码</button>
+              ${u.role === 'admin'
+                ? (u.id !== A.user.id ? `<button class="btn btn-sm btn-ghost" onclick="V.adUserAct(${u.id},'set_role','user')">降为学生</button>` : '')
+                : `<button class="btn btn-sm btn-ghost" onclick="V.adUserAct(${u.id},'set_role','admin')">设为管理员</button>`}
+              ${u.status === 'banned'
+                ? `<button class="btn btn-sm btn-ghost" onclick="V.adUserAct(${u.id},'unban')">解封</button>`
+                : (u.role !== 'admin' ? `<button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adUserAct(${u.id},'ban')">封禁</button>` : '')}
+            </td></tr>`).join('')}</tbody></table></div>
+      </div>`;
+  };
+
+  V.adSearchUser = function (kw) {
+    V._ukw = kw.trim();
+    V.adUsers();
+  };
+
+  V.adUserAct = async function (id, action, role) {
+    const labels = { approve: '通过该注册申请', reject: '拒绝并删除该用户', ban: '封禁该用户', unban: '解除封禁' };
+    if (labels[action] && !(await A.confirm(`确定要${labels[action]}吗？`, { danger: action === 'reject' || action === 'ban' }))) return;
+    try {
+      await A.post(`/api/admin/users/${id}`, { action, role });
+      A.toast('操作成功'); V.adUsers();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  V.adAdjust = async function (id, name) {
+    const v = await A.prompt({ title: '调整积分 · ' + name, label: '变动值（正数增加，负数扣减）', placeholder: '例如 20 或 -10', value: '10' });
+    if (v === null || v === '') return;
+    const n = parseInt(v, 10);
+    if (isNaN(n)) return A.toast('请输入整数', 'err');
+    try {
+      await A.post(`/api/admin/users/${id}`, { action: 'adjust_points', delta: n, reason: '管理员调整' });
+      A.toast('积分已更新'); V.adUsers();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  V.adResetPw = async function (id) {
+    const pw = await A.prompt({ title: '重置密码', label: '新密码', value: '123456', hint: '请把新密码告知该用户' });
+    if (!pw) return;
+    try {
+      const r = await A.post(`/api/admin/users/${id}`, { action: 'reset_password', password: pw });
+      A.toast(r.message);
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  // ---------- 批量导入学生（Excel / CSV）
+  V.importUsers = function () {
+    A.modal({
+      title: '批量导入学生账号',
+      size: 'lg',
+      body: `
+        <div class="import-steps">
+          <div class="import-step">
+            <span class="step-no">1</span>
+            <div><b>下载模板</b>
+              <p class="small muted">模板含「学生名单」和「填写说明」两个工作表，必填列只有用户名。</p></div>
+            <a class="btn btn-sm" href="/api/admin/users/template" download>下载模板 .xlsx</a>
+          </div>
+          <div class="import-step">
+            <span class="step-no">2</span>
+            <div><b>填写名单</b>
+              <p class="small muted">一行一个学生，第一行表头不要删。用户名 3-20 位字母/数字/下划线；密码留空则用下面的默认密码。</p></div>
+          </div>
+          <div class="import-step">
+            <span class="step-no">3</span>
+            <div><b>上传文件</b>
+              <p class="small muted">支持 .xlsx 与 .csv，单次最多 1000 行；空白行自动忽略。</p></div>
+          </div>
+        </div>
+        <div class="field" style="margin-top:16px">
+          <label class="label">选择填好的表格 <span class="req">*</span></label>
+          <input class="input" type="file" id="impFile" accept=".xlsx,.csv">
+        </div>
+        <div class="form-grid">
+          <div class="field"><label class="label">默认密码</label>
+            <input class="input" id="impPw" value="123456" placeholder="至少 6 位">
+            <p class="hint">表格中密码列留空时使用</p></div>
+          <div class="field"><label class="label">重复用户名处理</label>
+            <select class="select" id="impDup">
+              <option value="skip">跳过，保留原账号</option>
+              <option value="update">更新昵称 / 邮箱 / 密码</option>
+            </select>
+            <p class="hint">已存在的账号不会被重复创建</p></div>
+          <div class="field"><label class="label">导入后状态</label>
+            <select class="select" id="impStatus">
+              <option value="active">正常，可立即登录</option>
+              <option value="pending">待审核</option>
+            </select></div>
+        </div>
+        <div id="impResult"></div>`,
+      footer: `<button class="btn" onclick="App.closeModal()">关闭</button>
+               <button class="btn btn-primary" id="impBtn" onclick="V.doImportUsers()">开始导入</button>`,
+    });
+    V._importing = false;
+  };
+
+  V.doImportUsers = async function () {
+    if (V._importing) return;
+    const input = document.getElementById('impFile');
+    const file = input && input.files && input.files[0];
+    if (!file) return A.toast('请先选择要导入的表格文件', 'err');
+    if (file.size > 8 * 1024 * 1024) return A.toast('文件不能超过 8MB', 'err');
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('default_password', (document.getElementById('impPw').value || '').trim() || '123456');
+    fd.append('on_duplicate', document.getElementById('impDup').value);
+    fd.append('status', document.getElementById('impStatus').value);
+    const btn = document.getElementById('impBtn');
+    V._importing = true;
+    btn.disabled = true; btn.textContent = '导入中…';
+    try {
+      const r = await A.api('POST', '/api/admin/users/import', fd);
+      V.importResult(r);
+      A.toast(r.created || r.updated ? `导入完成：新增 ${r.created} 个账号` : '没有新增账号');
+      V.adUsers();
+    } catch (e) {
+      A.toast(e.message, 'err');
+    } finally {
+      V._importing = false;
+      if (document.body.contains(btn)) { btn.disabled = false; btn.textContent = '继续导入'; }
+    }
+  };
+
+  V.importResult = function (r) {
+    const box = document.getElementById('impResult');
+    if (!box) return;
+    const issues = r.issues || [];
+    const kinds = { error: '<span class="badge err">失败</span>', skip: '<span class="badge">跳过</span>',
+      warn: '<span class="badge warn">提醒</span>' };
+    box.innerHTML = `
+      <div class="card" style="margin-top:18px">
+        <div class="card-head"><h3>导入结果</h3>
+          <span class="small muted right">共读取 ${r.total} 行</span></div>
+        <div class="card-body" style="padding:16px 18px">
+          <div class="flex" style="gap:30px;flex-wrap:wrap">
+            <div class="stat"><b style="color:#15803d">${r.created}</b><span>新增账号</span></div>
+            <div class="stat"><b style="color:#0369a1">${r.updated}</b><span>已更新</span></div>
+            <div class="stat"><b style="color:#b45309">${r.skipped}</b><span>跳过</span></div>
+            <div class="stat"><b>${r.issue_count}</b><span>问题行</span></div>
+          </div>
+          ${r.created ? `<p class="small" style="margin:14px 0 0;padding:10px 12px;background:#eef1ff;border-radius:8px">
+            新生可用「用户名 + 默认密码 <b>${A.esc(r.default_password)}</b>」登录，
+            建议提醒学生首次登录后到个人中心修改密码。</p>` : ''}
+        </div>
+        ${issues.length ? `<div class="table-wrap" style="border-top:1px solid var(--border)">
+          <table class="tbl">
+            <thead><tr><th style="width:70px">行号</th><th style="width:160px">用户名</th>
+              <th style="width:80px">类型</th><th>说明</th></tr></thead>
+            <tbody>${issues.map((i) => `<tr>
+              <td class="num small">${i.row}</td>
+              <td class="mono small">${A.esc(i.username || '—')}</td>
+              <td>${kinds[i.kind] || A.esc(i.kind)}</td>
+              <td class="small">${A.esc(i.reason)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      </div>`;
+    if (box.scrollIntoView) box.scrollIntoView({ block: 'nearest' });
+  };
+
+  // ---------- 竞赛管理
+  V.adContests = async function () {
+    const list = await A.get('/api/contests');
+    const box = document.getElementById('adBody');
+    box.innerHTML = `
+      <div class="flex" style="margin-bottom:14px">
+        <span class="small muted">共 ${list.length} 场比赛</span>
+        <button class="btn btn-primary btn-sm right" onclick="V.adminNewContest()">+ 创建竞赛</button>
+      </div>
+      <div class="card"><div class="table-wrap"><table class="tbl">
+        <thead><tr><th>标题</th><th style="width:100px">状态</th><th style="width:100px">赛制</th>
+          <th style="width:190px">时间</th><th class="num" style="width:80px">题目</th>
+          <th class="num" style="width:80px">人数</th><th style="width:160px"></th></tr></thead>
+        <tbody>${list.map((c) => `<tr>
+          <td class="cell-title">${A.esc(c.title)}</td>
+          <td>${{ upcoming: '<span class="badge info">未开始</span>', running: '<span class="badge ok">进行中</span>',
+            ended: '<span class="badge">已结束</span>' }[c.status]}</td>
+          <td class="small">${c.kind === 'acm' ? 'ACM' : 'IOI'}</td>
+          <td class="small muted">${A.fmtDate(c.start_at)}<br>${A.fmtDate(c.end_at)}</td>
+          <td class="num small">${c.problem_count}</td>
+          <td class="num small">${c.participants}</td>
+          <td class="num">
+            <button class="btn btn-sm" onclick="V.adminEditContest(${c.id})">编辑</button>
+            <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adDelContest(${c.id})">删除</button>
+          </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('还没有竞赛')}</td></tr>`}</tbody>
+      </table></div></div>`;
+  };
+
+  V.adDelContest = async function (id) {
+    if (!(await A.confirm('删除竞赛不会删除题目与提交记录，确定吗？', { danger: true, okText: '删除' }))) return;
+    await A.del('/api/admin/contests/' + id);
+    A.toast('已删除'); V.adContests();
+  };
+
+  function toLocalInput(s) {
+    if (!s) return '';
+    return String(s).replace(' ', 'T').slice(0, 16);
+  }
+
+  V.adminNewContest = function () {
+    const now = new Date();
+    const fmt = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    V.cf = { id: null, title: '', description: '', start_at: fmt(now), end_at: fmt(new Date(now.getTime() + 7200000)),
+      kind: 'acm', password: '', visible: true, problem_ids: [] };
+    V.openContestForm();
+  };
+
+  V.adminEditContest = async function (id) {
+    const c = await A.get('/api/admin/contests/' + id);
+    V.cf = { id: c.id, title: c.title, description: c.description, start_at: toLocalInput(c.start_at),
+      end_at: toLocalInput(c.end_at), kind: c.kind, password: c.password, visible: !!c.visible,
+      problem_ids: c.problem_ids || [] };
+    V.openContestForm();
+  };
+
+  V.openContestForm = async function () {
+    const all = await A.get('/api/problems?page_size=100');
+    const f = V.cf;
+    const options = all.items.map((p) => `
+      <label class="check" style="display:flex;padding:5px 0;border-bottom:1px dashed #f1f3f8">
+        <input type="checkbox" ${f.problem_ids.includes(p.id) ? 'checked' : ''}
+          onchange="V.cfToggle(${p.id},this.checked)">
+        <span style="flex:1">P${p.id} · ${A.esc(p.title)}</span>
+        <span class="small muted">${A.esc(p.difficulty)}</span>
+      </label>`).join('');
+    A.modal({
+      title: f.id ? '编辑竞赛' : '创建竞赛',
+      size: 'lg',
+      body: `
+        <div class="form-grid">
+          <div class="field"><label class="label">标题 <span class="req">*</span></label>
+            <input class="input" id="cTitle" value="${A.esc(f.title)}" oninput="V.cf.title=this.value"></div>
+          <div class="field"><label class="label">赛制</label>
+            <select class="select" onchange="V.cf.kind=this.value">
+              <option value="acm" ${f.kind === 'acm' ? 'selected' : ''}>ACM（按题数 + 罚时）</option>
+              <option value="ioi" ${f.kind === 'ioi' ? 'selected' : ''}>IOI（按测试点总分）</option>
+            </select></div>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label class="label">开始时间 <span class="req">*</span></label>
+            <input class="input" type="datetime-local" value="${f.start_at}" onchange="V.cf.start_at=this.value"></div>
+          <div class="field"><label class="label">结束时间 <span class="req">*</span></label>
+            <input class="input" type="datetime-local" value="${f.end_at}" onchange="V.cf.end_at=this.value"></div>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label class="label">比赛密码（选填）</label>
+            <input class="input" value="${A.esc(f.password)}" placeholder="留空则所有人可报名" oninput="V.cf.password=this.value"></div>
+          <div class="field"><label class="label">可见性</label>
+            <label class="check" style="height:36px"><input type="checkbox" ${f.visible ? 'checked' : ''}
+              onchange="V.cf.visible=this.checked"> 在竞赛列表中显示</label></div>
+        </div>
+        <div class="field"><label class="label">比赛说明</label>
+          <textarea class="textarea" rows="3" oninput="V.cf.description=this.value">${A.esc(f.description)}</textarea></div>
+        <div class="field"><label class="label">选择题目（按顺序自动编号 A、B、C…）</label>
+          <div style="max-height:210px;overflow:auto;border:1px solid #e9ecf3;border-radius:10px;padding:4px 12px">
+            ${options || '<div class="muted small" style="padding:10px">题库为空</div>'}
+          </div>
+          <div class="hint" id="selCount">已选 ${f.problem_ids.length} 题</div>
+        </div>`,
+      footer: `<button class="btn" onclick="App.closeModal()">取消</button>
+        <button class="btn btn-primary" onclick="V.saveContest()">保存</button>`,
+    });
+  };
+
+  V.cfToggle = function (pid, on) {
+    const arr = V.cf.problem_ids;
+    const i = arr.indexOf(pid);
+    if (on && i < 0) arr.push(pid);
+    if (!on && i >= 0) arr.splice(i, 1);
+    const el = document.getElementById('selCount');
+    if (el) el.textContent = '已选 ' + arr.length + ' 题';
+  };
+
+  V.saveContest = async function () {
+    const f = V.cf;
+    if (!f.title.trim()) return A.toast('请填写竞赛标题', 'err');
+    try {
+      if (f.id) await A.put('/api/admin/contests/' + f.id, f);
+      else await A.post('/api/admin/contests', f);
+      A.closeModal(); A.toast('竞赛已保存');
+      if (A.route.startsWith('/admin')) V.admin(); else V.contests();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  // ---------- 作业管理
+  V.adAssignments = async function () {
+    const list = await A.get('/api/assignments');
+    const box = document.getElementById('adBody');
+    box.innerHTML = `
+      <div class="flex" style="margin-bottom:14px">
+        <span class="small muted">共 ${list.length} 份作业</span>
+        <button class="btn btn-primary btn-sm right" onclick="V.adminNewAssignment()">+ 布置作业</button>
+      </div>
+      <div class="card"><div class="table-wrap"><table class="tbl">
+        <thead><tr><th>标题</th><th style="width:100px">状态</th><th style="width:200px">截止时间</th>
+          <th class="num" style="width:70px">题目</th><th class="num" style="width:80px">奖励</th><th style="width:150px"></th></tr></thead>
+        <tbody>${list.map((a) => `<tr>
+          <td class="cell-title">${A.esc(a.title)}</td>
+          <td>${{ upcoming: '<span class="badge info">未开始</span>', running: '<span class="badge ok">进行中</span>',
+            ended: '<span class="badge err">已截止</span>' }[a.status]}</td>
+          <td class="small muted">${A.fmtDate(a.end_at)}</td>
+          <td class="num small">${a.problem_count}</td>
+          <td class="num small">+${a.reward}</td>
+          <td class="num">
+            <button class="btn btn-sm" onclick="V.adminEditAssignment(${a.id})">编辑</button>
+            <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adDelAssignment(${a.id})">删除</button>
+          </td></tr>`).join('') || `<tr><td colspan="6">${emptyBox('还没有作业')}</td></tr>`}</tbody>
+      </table></div></div>`;
+  };
+
+  V.adDelAssignment = async function (id) {
+    if (!(await A.confirm('确定删除这份作业吗？', { danger: true, okText: '删除' }))) return;
+    await A.del('/api/admin/assignments/' + id);
+    A.toast('已删除'); V.adAssignments();
+  };
+
+  V.adminNewAssignment = function () {
+    const now = new Date();
+    const fmt = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    V.af = { id: null, title: '', description: '', start_at: fmt(now),
+      end_at: fmt(new Date(now.getTime() + 7 * 86400000)), reward: 15, visible: true, problem_ids: [] };
+    V.openAssignmentForm();
+  };
+
+  V.adminEditAssignment = async function (id) {
+    const a = await A.get('/api/admin/assignments/' + id);
+    V.af = { id: a.id, title: a.title, description: a.description, start_at: toLocalInput(a.start_at),
+      end_at: toLocalInput(a.end_at), reward: a.reward, visible: !!a.visible, problem_ids: a.problem_ids || [] };
+    V.openAssignmentForm();
+  };
+
+  V.openAssignmentForm = async function () {
+    const all = await A.get('/api/problems?page_size=100');
+    const f = V.af;
+    A.modal({
+      title: f.id ? '编辑作业' : '布置作业',
+      size: 'lg',
+      body: `
+        <div class="form-grid">
+          <div class="field"><label class="label">标题 <span class="req">*</span></label>
+            <input class="input" id="aTitle" value="${A.esc(f.title)}" oninput="V.af.title=this.value"></div>
+          <div class="field"><label class="label">完成奖励（积分）</label>
+            <input class="input" type="number" value="${f.reward}" oninput="V.af.reward=+this.value"></div>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label class="label">开始时间</label>
+            <input class="input" type="datetime-local" value="${f.start_at}" onchange="V.af.start_at=this.value"></div>
+          <div class="field"><label class="label">截止时间 <span class="req">*</span></label>
+            <input class="input" type="datetime-local" value="${f.end_at}" onchange="V.af.end_at=this.value"></div>
+        </div>
+        <div class="field"><label class="label">作业说明</label>
+          <textarea class="textarea" rows="3" oninput="V.af.description=this.value">${A.esc(f.description)}</textarea></div>
+        <div class="field"><label class="label">选择题目</label>
+          <div style="max-height:210px;overflow:auto;border:1px solid #e9ecf3;border-radius:10px;padding:4px 12px">
+            ${all.items.map((p) => `<label class="check" style="display:flex;padding:5px 0;border-bottom:1px dashed #f1f3f8">
+              <input type="checkbox" ${f.problem_ids.includes(p.id) ? 'checked' : ''}
+                onchange="V.afToggle(${p.id},this.checked)">
+              <span style="flex:1">P${p.id} · ${A.esc(p.title)}</span>
+              <span class="small muted">${A.esc(p.difficulty)}</span></label>`).join('') || '<div class="muted small" style="padding:10px">题库为空</div>'}
+          </div>
+          <div class="hint" id="aSelCount">已选 ${f.problem_ids.length} 题</div>
+        </div>`,
+      footer: `<button class="btn" onclick="App.closeModal()">取消</button>
+        <button class="btn btn-primary" onclick="V.saveAssignment()">保存</button>`,
+    });
+  };
+
+  V.afToggle = function (pid, on) {
+    const arr = V.af.problem_ids;
+    const i = arr.indexOf(pid);
+    if (on && i < 0) arr.push(pid);
+    if (!on && i >= 0) arr.splice(i, 1);
+    const el = document.getElementById('aSelCount');
+    if (el) el.textContent = '已选 ' + arr.length + ' 题';
+  };
+
+  V.saveAssignment = async function () {
+    const f = V.af;
+    if (!f.title.trim()) return A.toast('请填写作业标题', 'err');
+    if (!f.problem_ids.length) return A.toast('请至少选择一道题', 'err');
+    try {
+      if (f.id) await A.put('/api/admin/assignments/' + f.id, f);
+      else await A.post('/api/admin/assignments', f);
+      A.closeModal(); A.toast('作业已保存');
+      if (A.route.startsWith('/admin')) V.admin(); else V.assignments();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  // ---------- 资料管理
+  V.adResources = async function () {
+    const d = await A.get('/api/resources');
+    const box = document.getElementById('adBody');
+    box.innerHTML = `
+      <div class="flex" style="margin-bottom:14px">
+        <span class="small muted">共 ${d.items.length} 份资料</span>
+        <button class="btn btn-primary btn-sm right" onclick="V.uploadResource()">+ 上传资料 / 收藏链接</button>
+      </div>
+      <div class="card"><div class="table-wrap"><table class="tbl">
+        <thead><tr><th style="width:50px"></th><th>标题</th><th style="width:110px">分类</th>
+          <th style="width:80px">类型</th><th class="num" style="width:90px">大小</th>
+          <th class="num" style="width:80px">获取</th><th style="width:150px"></th></tr></thead>
+        <tbody>${d.items.map((r) => `<tr>
+          <td style="font-size:20px">${r.kind === 'link' ? '🔗' : extIcon(r.orig_name || r.title)}</td>
+          <td><div class="cell-title">${A.esc(r.title)}</div>
+            <div class="cell-sub">${A.esc(r.description || '')}</div></td>
+          <td class="small">${A.esc(r.category)}</td>
+          <td class="small">${r.kind === 'link' ? '外链' : '文件'}</td>
+          <td class="num small">${r.kind === 'link' ? '—' : fmtSize(r.size)}</td>
+          <td class="num small">${r.downloads}</td>
+          <td class="num">
+            <a class="btn btn-sm" href="/api/resources/${r.id}/download" ${r.kind === 'link' ? 'target="_blank"' : ''}>预览</a>
+            <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.delResource(${r.id})">删除</button>
+          </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('还没有资料')}</td></tr>`}</tbody>
+      </table></div></div>`;
+  };
+
+  // ---------- 商城管理
+  V.adMall = async function () {
+    const items = await A.get('/api/mall');
+    const box = document.getElementById('adBody');
+    box.innerHTML = `
+      <div class="flex" style="margin-bottom:14px">
+        <span class="small muted">共 ${items.length} 件商品，学生兑换后在此处理</span>
+        <button class="btn btn-primary btn-sm right" onclick="V.adminNewItem()">+ 添加商品</button>
+      </div>
+      <div class="card"><div class="table-wrap"><table class="tbl">
+        <thead><tr><th style="width:60px"></th><th>商品</th><th style="width:100px">分类</th>
+          <th class="num" style="width:90px">积分</th><th class="num" style="width:90px">库存</th>
+          <th style="width:90px">状态</th><th style="width:150px"></th></tr></thead>
+        <tbody>${items.map((it) => `<tr>
+          <td style="font-size:22px">${it.icon || '🎁'}</td>
+          <td><div class="cell-title">${A.esc(it.name)}</div>
+            <div class="cell-sub">${A.esc(it.description || '')}</div></td>
+          <td class="small">${A.esc(it.category)}</td>
+          <td class="num"><b style="color:#b45309">${it.cost}</b></td>
+          <td class="num small">${it.stock < 0 ? '不限' : it.stock}</td>
+          <td>${it.visible ? '<span class="badge ok">上架</span>' : '<span class="badge">下架</span>'}</td>
+          <td class="num">
+            <button class="btn btn-sm" onclick="V.adminEditItem(${it.id})">编辑</button>
+            <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adDelItem(${it.id})">删除</button>
+          </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('商城为空')}</td></tr>`}</tbody>
+      </table></div></div>`;
+  };
+
+  V.adDelItem = async function (id) {
+    if (!(await A.confirm('删除商品不会影响已有兑换记录，确定吗？', { danger: true, okText: '删除' }))) return;
+    await A.del('/api/admin/mall/' + id);
+    A.toast('已删除'); V.adMall();
+  };
+
+  V.adminNewItem = function () {
+    V.if_ = { id: null, name: '', description: '', icon: '🎁', category: '实物', cost: 50, stock: 10, visible: true, sort: 0 };
+    V.openItemForm();
+  };
+
+  V.adminEditItem = async function (id) {
+    const items = await A.get('/api/mall');
+    const it = items.find((x) => x.id === id);
+    if (!it) return A.toast('商品不存在', 'err');
+    V.if_ = { id: it.id, name: it.name, description: it.description, icon: it.icon, category: it.category,
+      cost: it.cost, stock: it.stock, visible: !!it.visible, sort: it.sort };
+    V.openItemForm();
+  };
+
+  V.openItemForm = function () {
+    const f = V.if_;
+    A.modal({
+      title: f.id ? '编辑商品' : '添加商品',
+      size: 'sm',
+      body: `
+        <div class="form-grid">
+          <div class="field"><label class="label">商品名称 <span class="req">*</span></label>
+            <input class="input" id="iName" value="${A.esc(f.name)}" oninput="V.if_.name=this.value"></div>
+          <div class="field"><label class="label">图标（emoji）</label>
+            <input class="input" value="${A.esc(f.icon)}" oninput="V.if_.icon=this.value" placeholder="🎁"></div>
+        </div>
+        <div class="field"><label class="label">描述</label>
+          <textarea class="textarea" rows="2" oninput="V.if_.description=this.value">${A.esc(f.description)}</textarea></div>
+        <div class="form-grid">
+          <div class="field"><label class="label">所需积分</label>
+            <input class="input" type="number" value="${f.cost}" oninput="V.if_.cost=+this.value"></div>
+          <div class="field"><label class="label">库存（-1 为不限）</label>
+            <input class="input" type="number" value="${f.stock}" oninput="V.if_.stock=+this.value"></div>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label class="label">分类</label>
+            <input class="input" value="${A.esc(f.category)}" oninput="V.if_.category=this.value"></div>
+          <div class="field"><label class="label">上架</label>
+            <label class="check" style="height:36px"><input type="checkbox" ${f.visible ? 'checked' : ''}
+              onchange="V.if_.visible=this.checked"> 在学生端显示</label></div>
+        </div>`,
+      footer: `<button class="btn" onclick="App.closeModal()">取消</button>
+        <button class="btn btn-primary" onclick="V.saveItem()">保存</button>`,
+    });
+  };
+
+  V.saveItem = async function () {
+    const f = V.if_;
+    if (!f.name.trim()) return A.toast('请填写商品名称', 'err');
+    try {
+      if (f.id) await A.put('/api/admin/mall/' + f.id, f);
+      else await A.post('/api/admin/mall', f);
+      A.closeModal(); A.toast('已保存');
+      if (A.route.startsWith('/admin')) V.admin(); else V.mall();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  // ---------- 兑换处理
+  V.adRedemptions = async function () {
+    const list = await A.get('/api/redemptions?all=1');
+    const box = document.getElementById('adBody');
+    const pendingCount = list.filter((r) => r.status === 'pending').length;
+    box.innerHTML = `
+      <div class="flex" style="margin-bottom:14px">
+        <span class="small muted">共 ${list.length} 条兑换记录 · 待处理 ${pendingCount} 条</span>
+      </div>
+      ${list.length ? `<div class="card"><div class="table-wrap"><table class="tbl">
+        <thead><tr><th>学生</th><th>商品</th><th class="num" style="width:70px">数量</th>
+          <th class="num" style="width:80px">积分</th><th style="width:110px">状态</th>
+          <th style="width:140px">申请时间</th><th style="width:240px"></th></tr></thead>
+        <tbody>${list.map((r) => `<tr>
+          <td><div class="cell-title">${A.esc(r.display_name)}</div>
+            <div class="cell-sub">@${A.esc(r.username)}</div></td>
+          <td>${A.esc(r.item_name)}${r.note ? `<div class="cell-sub">备注：${A.esc(r.note)}</div>` : ''}</td>
+          <td class="num">${r.count}</td>
+          <td class="num">${r.cost}</td>
+          <td>${V.redStatus(r.status)}</td>
+          <td class="small muted">${A.fmtDate(r.created_at)}</td>
+          <td class="num">
+            ${r.status === 'pending' ? `
+              <button class="btn btn-sm btn-primary" onclick="V.adHandleRed(${r.id},'approved')">受理</button>
+              <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adHandleRed(${r.id},'rejected')">驳回退分</button>`
+              : r.status === 'approved' ? `<button class="btn btn-sm" onclick="V.adHandleRed(${r.id},'delivered')">标记已领取</button>`
+              : `<span class="small muted">${A.esc(r.admin_note || '已处理')}</span>`}
+          </td></tr>`).join('')}</tbody></table></div></div>`
+        : `<div class="card"><div class="card-body">${emptyBox('暂无兑换申请')}</div></div>`}`;
+  };
+
+  V.adHandleRed = async function (id, action) {
+    let note = '';
+    if (action === 'rejected') {
+      const r = await A.prompt({ title: '驳回兑换', label: '驳回原因（会展示给学生）', placeholder: '例如：库存不足' });
+      if (r === null) return;
+      note = r;
+    }
+    try {
+      await A.post(`/api/redemptions/${id}/handle`, { action, note });
+      A.toast('已处理'); V.adRedemptions();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  // ---------- 设置
+  V.adSettings = async function () {
+    const meta = await A.refreshMeta();
+    const full = await A.get('/api/admin/settings');
+    const s = meta.settings;
+    const cols = ['入门', '普及-', '普及/提高-', '普及+/提高', '提高+/省选-', '省选/NOI-', 'NOI/NOI+'];
+    const box = document.getElementById('adBody');
+    box.innerHTML = `
+      <div class="grid grid-2">
+        <div class="card"><div class="card-head"><h3>站点设置</h3></div>
+          <div class="card-body">
+            <div class="field"><label class="label">站点名称</label>
+              <input class="input" id="stName" value="${A.esc(s.site_name)}"></div>
+            <div class="field"><label class="label">副标题</label>
+              <input class="input" id="stSub" value="${A.esc(s.site_subtitle)}"></div>
+            <div class="field"><label class="label">页脚文字</label>
+              <input class="input" id="stFoot" value="${A.esc(s.footer_text)}"></div>
+            <div class="divider"></div>
+            <label class="check" style="margin-bottom:10px"><input type="checkbox" id="stReg" ${s.registration_open ? 'checked' : ''}>
+              开放新用户注册</label><br>
+            <label class="check"><input type="checkbox" id="stAuto" ${s.auto_approve ? 'checked' : ''}>
+              注册后自动通过审核（不需要人工审核）</label>
+            <div class="divider"></div>
+            <button class="btn btn-primary" onclick="V.saveSettings()">保存设置</button>
+          </div></div>
+
+        <div class="card"><div class="card-head"><h3>积分规则</h3></div>
+          <div class="card-body">
+            <div class="hint" style="margin-bottom:10px">首次通过某难度题目时发放的积分：</div>
+            ${cols.map((d, i) => `<div class="kv" style="align-items:center">
+              <span>${d}</span>
+              <input class="input" style="width:90px;height:30px" type="number"
+                id="dp${i}" value="${(s.difficulty_points || {})[d] || 0}">
+            </div>`).join('')}
+            <div class="divider"></div>
+            <div class="hint">评测进程数（修改后重启服务生效）：</div>
+            <input class="input" type="number" id="stWorkers" value="${A.esc(full.judge_workers || '2')}" style="width:120px;margin-top:6px">
+            <div class="divider"></div>
+            <button class="btn btn-primary" onclick="V.savePointRules()">保存积分规则</button>
+          </div></div>
+      </div>
+
+      <div class="card" style="margin-top:18px"><div class="card-head"><h3>公告管理</h3>
+        <div class="right"><button class="btn btn-sm btn-primary" onclick="V.adNewAnn()">+ 发布公告</button></div></div>
+        <div class="card-body" style="padding-top:8px">
+          ${meta.announcements.map((a) => `<div class="list-item">
+            <div class="ico">${a.pinned ? '📢' : '📄'}</div>
+            <div style="min-width:0;flex:1">
+              <div class="ann-title">${A.esc(a.title)} ${a.pinned ? '<span class="badge primary">置顶</span>' : ''}</div>
+              <div class="ann-body md">${A.md((a.content || '').slice(0, 160))}</div>
+              <div class="small muted">${A.fmtDate(a.created_at)}</div>
+            </div>
+            <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adDelAnn(${a.id})">删除</button>
+          </div>`).join('') || emptyBox('暂无公告')}
+        </div></div>`;
+  };
+
+  V.saveSettings = async function () {
+    try {
+      await A.put('/api/admin/settings', {
+        site_name: document.getElementById('stName').value.trim() || '星火 OJ',
+        site_subtitle: document.getElementById('stSub').value.trim(),
+        footer_text: document.getElementById('stFoot').value.trim(),
+        registration_open: document.getElementById('stReg').checked ? '1' : '0',
+        auto_approve: document.getElementById('stAuto').checked ? '1' : '0',
+      });
+      await A.refreshMeta();
+      const s = A.meta.settings;
+      document.getElementById('brandName').textContent = s.site_name;
+      document.getElementById('brandSub').textContent = s.site_subtitle;
+      document.getElementById('foot').textContent = s.footer_text;
+      A.toast('设置已保存');
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  V.savePointRules = async function () {
+    const cols = ['入门', '普及-', '普及/提高-', '普及+/提高', '提高+/省选-', '省选/NOI-', 'NOI/NOI+'];
+    const dp = {};
+    cols.forEach((d, i) => { dp[d] = parseInt(document.getElementById('dp' + i).value, 10) || 0; });
+    try {
+      await A.put('/api/admin/settings', {
+        difficulty_points: JSON.stringify(dp),
+        judge_workers: document.getElementById('stWorkers').value || '2',
+      });
+      await A.refreshMeta();
+      A.toast('积分规则已保存');
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  V.adNewAnn = function () {
+    A.modal({
+      title: '发布公告',
+      body: `<div class="field"><label class="label">标题</label>
+          <input class="input" id="anTitle" placeholder="公告标题"></div>
+        <div class="field"><label class="label">内容（支持 Markdown）</label>
+          <textarea class="textarea" id="anBody" rows="6"></textarea></div>
+        <label class="check"><input type="checkbox" id="anPin"> 置顶显示</label>`,
+      footer: `<button class="btn" onclick="App.closeModal()">取消</button>
+        <button class="btn btn-primary" onclick="V.adSaveAnn()">发布</button>`,
+    });
+  };
+
+  V.adSaveAnn = async function () {
+    try {
+      await A.post('/api/admin/announcements', {
+        title: document.getElementById('anTitle').value.trim(),
+        content: document.getElementById('anBody').value,
+        pinned: document.getElementById('anPin').checked,
+      });
+      A.closeModal(); await A.refreshMeta(); A.toast('公告已发布'); V.adSettings();
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  V.adDelAnn = async function (id) {
+    if (!(await A.confirm('确定删除这条公告吗？', { danger: true }))) return;
+    await A.del('/api/admin/announcements/' + id);
+    await A.refreshMeta(); V.adSettings();
+  };
+})();

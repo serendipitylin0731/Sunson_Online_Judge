@@ -1,0 +1,184 @@
+# -*- coding: utf-8 -*-
+"""星火 OJ — Python 评测机
+
+设计要点：
+1. 每个提交在独立临时目录里、用独立子进程运行，主进程不执行用户代码；
+2. 逐测试点比对，超时用 subprocess 的 timeout 强杀；
+3. 输出比对做行尾空白 / 末尾空行规范化，避免「看起来一样却 WA」；
+4. 解释器就是运行服务本身的那个 Python，所以本机 pip 装过的库（numpy、pandas…）都能直接 import。
+"""
+import os
+import re
+import sys
+import time
+import shutil
+import tempfile
+import subprocess
+import traceback
+
+MAX_OUTPUT = 32 * 1024 * 1024  # 32MB 输出上限
+NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
+
+VERDICT_ORDER = ['CE', 'SE', 'OLE', 'RE', 'TLE', 'WA', 'AC']
+
+
+def normalize(text: str) -> str:
+    """把输出规范化为可比较的形式：统一换行、去掉每行行尾空白、去掉末尾空行。"""
+    if text is None:
+        text = ''
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
+    lines = [ln.rstrip(' \t') for ln in text.split('\n')]
+    while lines and lines[-1] == '':
+        lines.pop()
+    return '\n'.join(lines)
+
+
+def syntax_check(code: str):
+    """只编译不执行，能抓到缩进/拼写这类语法错误。"""
+    try:
+        compile(code, 'main.py', 'exec')
+        return None
+    except SyntaxError as e:
+        msg = '语法错误：第 %s 行\n  %s\n  %s^' % (e.lineno, (e.text or '').rstrip(),
+                                                  ' ' * max(0, (e.offset or 1) - 1))
+        return msg
+    except (ValueError, MemoryError, RecursionError) as e:
+        return '无法解析代码：%s' % e
+
+
+def _run_one(cwd, stdin_data: bytes, time_limit_ms: int):
+    """运行一次，返回 (stdout, stderr, elapsed_ms, timed_out, returncode)"""
+    cmd = [sys.executable, '-X', 'utf8', '-B', 'main.py']
+    env = os.environ.copy()
+    env['PYTHONIOENCODING'] = 'utf-8'
+    env['PYTHONUNBUFFERED'] = '1'
+    env.pop('PYTHONSTARTUP', None)
+
+    limit_s = max(0.3, time_limit_ms / 1000.0)
+    # 给解释器启动预留一点余量，是否超时再按实测耗时判断
+    kill_after = limit_s + 0.8
+    start = time.perf_counter()
+    timed_out = False
+    try:
+        proc = subprocess.run(cmd, cwd=cwd, input=stdin_data,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=kill_after, env=env, creationflags=NO_WINDOW)
+        out, err, rc = proc.stdout, proc.stderr, proc.returncode
+    except subprocess.TimeoutExpired as e:
+        timed_out = True
+        out = e.stdout or b''
+        err = e.stderr or b''
+        rc = -1
+    elapsed = (time.perf_counter() - start) * 1000.0
+
+    if elapsed > limit_s * 1000.0:
+        timed_out = True
+    return out or b'', err or b'', int(elapsed), timed_out, rc
+
+
+def judge(code: str, testcases, time_limit: int = 1000, memory_limit: int = 256):
+    """返回 (status, score, time_used, detail_list, message)"""
+    detail = []
+    err = syntax_check(code)
+    if err:
+        return 'CE', 0, 0, [], err
+
+    workdir = tempfile.mkdtemp(prefix='ojrun_')
+    try:
+        with open(os.path.join(workdir, 'main.py'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(code)
+
+        total = len(testcases) or 1
+        passed = 0
+        max_time = 0
+        first_fail = None
+        final_status = 'AC'
+
+        for idx, tc in enumerate(testcases):
+            tin = tc.get('input') or ''
+            tout = tc.get('output') or ''
+            try:
+                out, errb, elapsed, timed_out, rc = _run_one(
+                    workdir, tin.encode('utf-8', 'replace'), time_limit or 1000)
+            except Exception as e:  # 极端情况：进程起不来
+                detail.append({'case': idx + 1, 'status': 'SE', 'time': 0,
+                               'message': '评测系统错误：%s' % e})
+                final_status = 'SE'
+                first_fail = first_fail or 'SE'
+                break
+
+            max_time = max(max_time, elapsed)
+            out_text = out.decode('utf-8', 'replace')
+            err_text = errb.decode('utf-8', 'replace').strip()
+
+            if len(out) > MAX_OUTPUT:
+                st, msg = 'OLE', '输出超过 %d MB' % (MAX_OUTPUT // 1024 // 1024)
+            elif timed_out:
+                st, msg = 'TLE', '超过时间限制 %d ms' % time_limit
+            elif rc != 0:
+                st, msg = 'RE', _short_err(err_text) or ('进程异常退出，返回码 %s' % rc)
+            elif normalize(out_text) != normalize(tout):
+                st, msg = 'WA', _diff_hint(tout, out_text)
+            else:
+                st, msg = 'AC', ''
+
+            if st == 'AC':
+                passed += 1
+            else:
+                if final_status == 'AC':
+                    final_status = st
+                    first_fail = st
+
+            detail.append({
+                'case': idx + 1,
+                'status': st,
+                'time': int(elapsed),
+                'message': msg,
+            })
+
+            if st in ('TLE', 'OLE'):
+                # 后面的用例大概率也过不了，但为了分数公平仍然继续跑（数据量小，成本低）
+                pass
+
+        score = int(round(passed * 100.0 / total))
+        return final_status, score, max_time, detail, ('' if final_status == 'AC' else _summary(final_status))
+    except Exception:
+        traceback.print_exc()
+        return 'SE', 0, 0, detail, '评测系统错误，请联系管理员'
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _short_err(text: str, limit: int = 600) -> str:
+    if not text:
+        return ''
+    lines = [ln for ln in text.split('\n') if ln.strip()]
+    tail = lines[-3:] if len(lines) > 3 else lines
+    msg = '\n'.join(tail)
+    return msg[-limit:]
+
+
+def _diff_hint(expected: str, got: str) -> str:
+    exp = normalize(expected).split('\n')
+    act = normalize(got).split('\n')
+    for i in range(max(len(exp), len(act))):
+        e = exp[i] if i < len(exp) else '<无>'
+        a = act[i] if i < len(act) else '<无>'
+        if e != a:
+            return '第 %d 行不一致：期望 %r，实际 %r' % (i + 1, _clip(e), _clip(a))
+    return '输出与标准答案不一致'
+
+
+def _clip(s: str, n: int = 60) -> str:
+    s = s if len(s) <= n else s[:n] + '…'
+    return s
+
+
+def _summary(status: str) -> str:
+    return {
+        'WA': '存在输出与标准答案不一致的测试点',
+        'TLE': '程序运行超时，请检查算法复杂度',
+        'RE': '程序运行时抛出异常',
+        'OLE': '输出内容过大',
+        'SE': '评测系统错误',
+    }.get(status, '')
