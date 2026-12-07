@@ -10,4 +10,5 @@
 *.jpg binary
 *.ico binary
 *.zip binary
+*.pdf binary
 *.db binary
