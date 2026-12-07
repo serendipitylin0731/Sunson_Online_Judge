@@ -99,12 +99,20 @@ def validate(source):
     return source
 
 
-def version(source):
-    return hashlib.sha256(source.encode('utf-8')).hexdigest()
+def version(source, score_mode='tests'):
+    text = source if score_mode == 'tests' else score_mode + '\0' + source
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
-def editor(source):
-    return {'version': version(source), 'parts': _split(source)}
+def editor(source, score_mode='tests'):
+    return {'version': version(source, score_mode), 'parts': _split(source)}
+
+
+def blank_count(source):
+    parts = _split(source)
+    if any(part['kind'] == 'block' for part in parts):
+        raise TemplateError('按空计分只支持单行填空。包含自由编辑区的题目请选择测试点计分')
+    return sum(part['kind'] == 'blank' for part in parts)
 
 
 def _fragment(text, kind, label, allow_comments=False):
@@ -128,7 +136,7 @@ def _fragment(text, kind, label, allow_comments=False):
     return text.rstrip('\n')
 
 
-def assemble(source, answers):
+def assemble(source, answers, *, literal=False):
     parts = _split(source)
     count = sum(part['kind'] != 'locked' for part in parts)
     if not isinstance(answers, list) or len(answers) != count:
@@ -145,7 +153,12 @@ def assemble(source, answers):
             pieces.append(part['text'])
             continue
         label = '第 %d 处%s' % (index + 1, '填空' if kind == 'blank' else '自由编辑区')
-        value = _fragment(answers[index], kind, label)
+        if literal:
+            value = _newlines(answers[index]).strip()
+            if kind != 'blank' or not value or '\n' in value or '\0' in value:
+                raise TemplateError('%s须填写单行文本' % label)
+        else:
+            value = _fragment(answers[index], kind, label)
         index += 1
         pieces.append(textwrap.indent(value, part['indent']) + '\n' if kind == 'block' else value)
     return ''.join(pieces)

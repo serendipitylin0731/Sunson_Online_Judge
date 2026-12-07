@@ -6,14 +6,11 @@
   const A = App, V = window.V;
   const view = () => document.getElementById('view');
 
-  function statCard(ico, value, label) {
-    return `<div class="stat"><div class="ico">${A.icon(ico, 19)}</div>
-      <div><b>${value}</b><span>${label}</span></div></div>`;
-  }
   function emptyBox(txt, sub, ico) {
     return `<div class="empty"><div class="ico">${ico || '📭'}</div><b>${A.esc(txt)}</b>
       ${sub ? `<p>${A.esc(sub)}</p>` : ''}</div>`;
   }
+
   function pager(total, page, size, fn) {
     const pages = Math.max(1, Math.ceil(total / size));
     if (pages <= 1) return `<div class="pager"><span class="info">共 ${total} 条</span></div>`;
@@ -30,113 +27,45 @@
   // ============================================================ 首页
   V.home = async function () {
     A.setCrumb([{ t: '首页' }]);
-    const meta = A.meta || await A.get('/api/meta');
-    const st = meta.stats;
-    const [contests, rank, recent] = await Promise.all([
-      A.get('/api/contests').catch(() => []),
-      A.get('/api/points/rank').catch(() => []),
-      A.get('/api/submissions?page_size=7').catch(() => ({ items: [] })),
-    ]);
-    const running = contests.filter((c) => c.status === 'running');
-    const upcoming = contests.filter((c) => c.status === 'upcoming');
-    const hot = running.concat(upcoming).slice(0, 3);
-
-    view().innerHTML = `
-    <div class="hero">
-      <div class="hero-inner">
-        <div style="flex:1;min-width:280px">
-          <div class="hero-eyebrow"><i></i>${A.esc(meta.settings.site_name)} · ${A.esc(meta.settings.site_subtitle || 'Python 在线评测')}</div>
-          <h1>开始今天的<span class="accent">代码练习</span></h1>
-          <p>本平台部署在本地，支持本机已安装的全部第三方库；做完题拿积分，积分可以换奖品。</p>
-          <div class="actions">
-            <a class="btn btn-primary btn-lg" href="#/problems">${A.icon('list', 16)} 去题库刷题</a>
-            <a class="btn btn-lg" href="#/contests">${A.icon('trophy', 16)} 查看竞赛</a>
-            ${A.user ? '' : '<a class="btn btn-lg btn-ghost" href="#/register">注册新账号</a>'}
-          </div>
+    if (!A.user) {
+      view().innerHTML = `<section class="card home-welcome">
+        <h1>${A.esc(A.meta.settings.site_name)}</h1>
+        <p>登录后查看题库、作业和竞赛</p>
+        <a class="btn btn-primary" href="#/login">登录</a>
+      </section>`;
+      return;
+    }
+    const { running, upcoming } = await A.get('/api/home');
+    if (A.route !== '/' || !A.user) return;
+    function activities(title, items, soon) {
+      return `<section class="card">
+        <div class="card-head"><h3>${title}</h3></div>
+        <div class="card-body home-list">
+          ${items.map((item) => `<a class="home-activity list-item" href="#/${item.kind}/${item.id}">
+            <span class="badge ${item.kind === 'contest' ? 'warn' : 'info'}">${item.kind === 'contest' ? '竞赛' : '作业'}</span>
+            <span><b>${A.esc(item.title)}</b>
+              <span class="small muted">${soon ? '开始于 ' + A.fmtDate(item.start_at) : '截止于 ' + A.fmtDate(item.end_at)}</span>
+            </span>
+          </a>`).join('') || `<p class="muted home-empty">${soon ? '未来 24 小时内暂无活动' : '暂无进行中的作业或已报名的竞赛'}</p>`}
         </div>
-        <div class="hero-stats">
-          <div class="hero-stat"><b>${st.problems}</b><span>题目</span></div>
-          <div class="hero-stat"><b>${st.users}</b><span>用户</span></div>
-          <div class="hero-stat"><b>${st.submissions}</b><span>提交</span></div>
-          <div class="hero-stat"><b>${st.accepted}</b><span>通过</span></div>
-        </div>
+      </section>`;
+    }
+    const announcements = A.meta.announcements || [];
+    view().innerHTML = `<div class="home-layout">
+      <div class="home-main">
+        ${activities('正在进行', running, false)}
+        ${activities('即将开始 · 24 小时内', upcoming, true)}
       </div>
-    </div>
-
-    <div class="grid grid-4" style="margin-bottom:18px">
-      ${statCard('fire', running.length, '进行中的竞赛')}
-      ${statCard('clip', contests.length ? contests.filter(c=>c.status!=='ended').length : 0, '待参与赛事')}
-      ${statCard('coin', A.user ? A.user.points : '—', '我的积分')}
-      ${statCard('chart', (rank[0] ? rank[0].display_name : '—'), '积分榜第一名')}
-    </div>
-
-    <div class="split">
-      <div style="display:flex;flex-direction:column;gap:18px">
-        <div class="card">
-          <div class="card-head"><h3>📌 公告</h3><div class="right"><span class="small muted">${meta.announcements.length} 条</span></div></div>
-          <div class="card-body" style="padding-top:8px">
-            ${meta.announcements.length ? meta.announcements.map((a) => `
-              <div class="list-item">
-                <div class="ico">${a.pinned ? '📢' : '📄'}</div>
-                <div style="min-width:0">
-                  <div class="ann-title">${A.esc(a.title)} ${a.pinned ? '<span class="badge primary">置顶</span>' : ''}</div>
-                  <div class="ann-body md">${A.md(a.content)}</div>
-                  <div class="small muted" style="margin-top:4px">${A.ago(a.created_at)}</div>
-                </div>
-              </div>`).join('') : emptyBox('暂无公告')}
-          </div>
+      <aside class="card home-notices" aria-label="公告">
+        <div class="card-head"><h3>公告</h3></div>
+        <div class="card-body">
+          ${announcements.map((notice) => `<article class="home-notice">
+            <b>${A.esc(notice.title)}</b>
+            <div class="md">${A.md(notice.content)}</div>
+            <span class="small muted">${A.ago(notice.created_at)}</span>
+          </article>`).join('') || '<p class="muted">暂无公告</p>'}
         </div>
-
-        <div class="card">
-          <div class="card-head"><h3>⚡ 最新评测</h3><div class="right"><a class="small" href="#/submissions">全部记录 →</a></div></div>
-          <div class="table-wrap">
-            <table class="tbl">
-              <thead><tr><th>状态</th><th>题目</th><th>用户</th><th class="num">耗时</th><th class="num">时间</th></tr></thead>
-              <tbody>
-                ${(recent.items || []).length ? recent.items.map((s) => `
-                  <tr class="row-link" onclick="App.go('#/submission/${s.id}')">
-                    <td>${A.statusBadge(s.status)}</td>
-                    <td><span class="cell-title">${A.esc(s.problem_title)}</span></td>
-                    <td class="small">${A.esc(s.display_name)}</td>
-                    <td class="num">${A.timeBadge(s.time_used)}</td>
-                    <td class="num small muted">${A.ago(s.created_at)}</td>
-                  </tr>`).join('') : `<tr><td colspan="5">${emptyBox('还没有评测记录', '成为第一个提交的人吧', '🚀')}</td></tr>`}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:18px">
-        <div class="card">
-          <div class="card-head"><h3>🏆 赛事</h3><div class="right"><a class="small" href="#/contests">全部 →</a></div></div>
-          <div class="card-body" style="padding-top:6px">
-            ${hot.length ? hot.map((c) => `
-              <a class="list-item" href="#/contest/${c.id}" style="color:inherit">
-                <div class="ico" style="${c.status === 'running' ? 'background:#fef3e2;color:#b45309' : ''}">${c.status === 'running' ? '🔥' : '⏰'}</div>
-                <div style="min-width:0">
-                  <div class="ann-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${A.esc(c.title)}</div>
-                  <div class="small muted">${c.status === 'running' ? '剩余 ' + A.remain(c.end_at) : '开始于 ' + A.fmtTime(c.start_at)} · ${c.problem_count} 题</div>
-                </div>
-              </a>`).join('') : emptyBox('暂无赛事', '', '🗓️')}
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>🪙 积分榜</h3><div class="right"><a class="small" href="#/points">全部 →</a></div></div>
-          <div class="card-body" style="padding-top:6px">
-            ${rank.length ? rank.slice(0, 6).map((u) => `
-              <div class="list-item" style="align-items:center">
-                <span class="medal ${u.rank <= 3 ? 'm' + u.rank : ''}">${u.rank}</span>
-                <div style="min-width:0;flex:1">
-                  <div class="ann-title" style="font-size:13px">${A.esc(u.display_name)}</div>
-                  <div class="small muted">${A.esc(u.level)} · 通过 ${u.solved} 题</div>
-                </div>
-                <b style="color:#b45309;font-size:13px">${u.points}</b>
-              </div>`).join('') : emptyBox('还没有积分记录', '', '🌱')}
-          </div>
-        </div>
-      </div>
+      </aside>
     </div>`;
   };
 
@@ -283,102 +212,78 @@
 
   // ============================================================ 题目详情
   V.problem = async function (id) {
-    const p = await A.get('/api/problems/' + id);
     const ctx = A.query;
-    let assignment = null;
-    if (ctx.assignment) {
-      assignment = await A.get('/api/assignments/' + ctx.assignment).catch(() => null);
-    }
+    const p = await A.get('/api/problems/' + id);
+    const assignment = ctx.assignment ? await A.get('/api/assignments/' + ctx.assignment).catch(() => null) : null;
+    if (A.route !== '/problem/' + id || A.query !== ctx) return;
     A.setCrumb([{ t: '题库', href: '#/problems' }, { t: 'P' + p.id }]);
-    const rate = p.submit_count ? Math.round(p.ac_count / p.submit_count * 100) : 0;
-    const tab = A.query.tab || V.pTab || 'desc';
-
     view().innerHTML = `
-    ${assignment ? `<div class="card" style="margin-bottom:14px;border-color:#ddd6fe;background:#faf8ff">
-      <div class="card-body" style="padding:12px 16px;font-size:13px">
-        <span class="badge primary">作业</span>
-        本题属于作业「${A.esc(assignment.title)}」，截止 ${A.fmtDate(assignment.end_at)}（${A.remain(assignment.end_at)}），
-        在此提交会自动计入作业完成度。
-      </div></div>` : ''}
-    ${ctx.contest ? `<div class="card" style="margin-bottom:14px;border-color:#fde68a;background:#fffdf5">
-      <div class="card-body" style="padding:12px 16px;font-size:13px">
-        <span class="badge warn">比赛模式</span> 本提交会计入竞赛成绩，比赛结束前无法查看他人代码。
-        <a href="#/contest/${ctx.contest}" style="margin-left:6px">返回比赛 →</a>
-      </div></div>` : ''}
-
-    <div class="split">
-      <div class="card" style="min-width:0">
-        <div class="card-head" style="padding-bottom:0;border-bottom:0;flex-wrap:wrap">
-          <div style="flex:1;min-width:220px">
-            <h2 style="font-size:18px;display:flex;align-items:center;gap:9px;flex-wrap:wrap">
-              <span class="muted mono small" style="font-weight:500">P${p.id}</span>${A.esc(p.title)}
-            </h2>
-            <div class="flex" style="gap:10px;margin-top:7px;flex-wrap:wrap">
-              ${A.diffBadge(p.difficulty)}
-              ${p.editor ? '<span class="badge info">代码填空 / 局部实现</span>' : ''}
-              <span class="small muted">时间 ${p.time_limit}ms · 内存 ${p.memory_limit}MB</span>
-              ${p.source ? `<span class="small muted">来源：${A.esc(p.source)}</span>` : ''}
+      ${assignment ? `<a class="card activity-context" href="#/assignment/${assignment.id}">
+        作业 · ${A.esc(assignment.title)} · 截止 ${A.fmtDate(assignment.end_at)}
+      </a>` : ''}
+      ${ctx.contest ? `<a class="card activity-context" href="#/contest/${Number(ctx.contest)}">返回竞赛</a>` : ''}
+      <div class="problem-workspace" id="problemWorkspace">
+        <section class="card problem-statement">
+          <div class="card-head problem-head">
+            <div>
+              <h2><span class="small muted mono">P${p.id}</span> ${A.esc(p.title)}</h2>
+              <div class="flex problem-badges">
+                ${A.diffBadge(p.difficulty)}
+                ${p.editor ? '<span class="badge info">代码填空 / 局部实现</span>' : ''}
+              </div>
+            </div>
+            <div class="right flex">
+              ${A.isAdmin() ? `<button class="btn btn-sm" onclick="V.adminEditProblem(${p.id})">编辑题目</button>` : ''}
+              <button class="btn btn-primary" onclick="V.expandProblemEditor()">提交代码</button>
             </div>
           </div>
-          <div class="right">
-            <button class="btn btn-primary" onclick="V.switchTab('submit')">${A.icon('code', 15)} 提交代码</button>
+          <div class="tabs" id="problemTabs">
+            <button class="tab" data-tab="desc" onclick="V.switchTab('desc')">题目描述</button>
+            <button class="tab" data-tab="mine" onclick="V.switchTab('mine')">我的评测</button>
+            <button class="tab" data-tab="posts" onclick="V.switchTab('posts')">题解讨论
+              ${p.discussion_unlocked ? '' : '<span class="small muted">满分解锁</span>'}</button>
           </div>
-        </div>
-        <div class="tabs" style="padding:0 18px;margin:14px 0 0">
-          <button class="tab ${tab === 'desc' ? 'on' : ''}" onclick="V.switchTab('desc')">题目描述</button>
-          <button class="tab ${tab === 'submit' ? 'on' : ''}" onclick="V.switchTab('submit')">提交代码</button>
-          <button class="tab ${tab === 'mine' ? 'on' : ''}" onclick="V.switchTab('mine')">我的评测</button>
-          <button class="tab ${tab === 'posts' ? 'on' : ''}" onclick="V.switchTab('posts')">题解讨论
-            ${p.post_count ? `<span class="badge primary" style="margin-left:5px">${p.post_count}</span>` : ''}</button>
-        </div>
-        <div class="card-body" id="pTab" style="padding-top:16px"></div>
-      </div>
-
-      <div class="sticky" style="display:flex;flex-direction:column;gap:16px">
-        <div class="card">
-          <div class="card-head"><h3>题目信息</h3></div>
-          <div class="card-body" style="padding:10px 16px 14px">
-            <div class="kv"><span>通过人数</span><b>${p.ac_count}</b></div>
-            <div class="kv"><span>提交次数</span><b>${p.submit_count}</b></div>
-            <div class="kv"><span>通过率</span><b>${rate}%</b></div>
-            <div class="kv"><span>测试点</span><b>${p.testcase_count} 个</b></div>
-            <div class="divider"></div>
-            <div class="small muted" style="margin-bottom:6px">我的状态</div>
-            <div>${p.my_best ? A.statusBadge(p.my_best.status) : '<span class="badge">未提交</span>'}
-              ${p.my_attempts ? `<span class="small muted" style="margin-left:6px">共 ${p.my_attempts} 次提交</span>` : ''}</div>
-            <div class="divider"></div>
-            <div class="tag-list">${(p.tags || []).map((t) => `<span class="tag">${A.esc(t)}</span>`).join('') || '<span class="muted small">无标签</span>'}</div>
-            ${A.isAdmin() ? `<div class="divider"></div>
-              <button class="btn btn-sm btn-block" onclick="V.adminEditProblem(${p.id})">编辑题目 / 数据</button>` : ''}
+          <div class="card-body" id="pTab"></div>
+        </section>
+        <section class="card problem-code-panel" id="problemCodePanel">
+          <div class="card-head"><h3>代码编辑</h3>
+            <button class="btn btn-sm right" onclick="V.collapseProblemEditor()">收起</button>
           </div>
-        </div>
-        <div class="card">
-          <div class="card-body" style="padding:13px 16px">
-            <div class="small muted">支持语言</div>
-            <div style="margin-top:6px"><span class="badge primary">Python 3</span>
-              <span class="small muted" style="display:block;margin-top:6px">可直接 import 本机已安装的第三方库</span></div>
-          </div>
-        </div>
-      </div>
-    </div>`;
-
+          <div class="card-body" id="problemEditor"></div>
+        </section>
+      </div>`;
     V._problem = p;
     V._assignment = assignment;
-    V.switchTab(tab);
+    V.switchTab(['mine', 'posts'].includes(ctx.tab) ? ctx.tab : 'desc');
+    V.switchTab('submit');
+  };
+
+  V.expandProblemEditor = function () {
+    const panel = document.getElementById('problemCodePanel');
+    if (!panel) return;
+    panel.hidden = false;
+    document.getElementById('problemWorkspace').classList.remove('editor-closed');
+    panel.querySelector('textarea, input[data-region]')?.focus();
+  };
+
+  V.collapseProblemEditor = function () {
+    document.getElementById('problemCodePanel').hidden = true;
+    document.getElementById('problemWorkspace').classList.add('editor-closed');
   };
 
   V.switchTab = function (t) {
     const p = V._problem;
     if (!p) return;
-    V.pTab = t;
-    document.querySelectorAll('.tabs .tab').forEach((el, i) => {
-      el.classList.toggle('on', ['desc', 'submit', 'mine', 'posts'][i] === t);
-    });
-    const box = document.getElementById('pTab');
+    if (t !== 'submit') {
+      document.querySelectorAll('#problemTabs [data-tab]').forEach((el) => {
+        el.classList.toggle('on', el.dataset.tab === t);
+      });
+    }
+    const box = document.getElementById(t === 'submit' ? 'problemEditor' : 'pTab');
     if (!box) return;
-
     if (t === 'posts') {
-      V.problemPosts(box, p);
+      if (p.discussion_unlocked) V.problemPosts(box, p);
+      else box.innerHTML = emptyBox('本题满分后解锁题解和讨论');
       return;
     }
 
@@ -427,14 +332,14 @@
           </div>
           <div class="editor-body">
             <div class="editor-gutter"></div>
-            <textarea class="editor-area" spellcheck="false" placeholder="# 在这里写你的 Python 3 代码"></textarea>
+            <div class="code-layer"><pre class="code-highlight" aria-hidden="true"></pre>
+            <textarea class="editor-area" wrap="off" aria-label="Python 代码" spellcheck="false" placeholder="# 在这里写你的 Python 3 代码"></textarea></div>
           </div>
         </div>
         <div class="flex" style="margin-top:14px">
-          <span class="small muted">评测机：Python 3 · 时间限制 ${p.time_limit}ms · ${p.testcase_count} 个测试点</span>
+          <span class="small muted">${p.score_mode === 'blanks' ? p.testcase_count + ' 个填空' : '时间限制 ' + p.time_limit + 'ms · ' + p.testcase_count + ' 个测试点'}</span>
           <div class="right flex">
-            <button class="btn" onclick="V.switchTab('desc')">返回题目</button>
-            <button class="btn btn-primary" id="submitBtn" onclick="V.doSubmit()">提交评测</button>
+                        <button class="btn btn-primary" id="submitBtn" onclick="V.doSubmit()">提交评测</button>
           </div>
         </div>`;
       const ta = V.mountEditor(box, draft);
@@ -461,10 +366,43 @@
     }
   };
 
+  const PY_WORDS = new Set('and as assert async await break case class continue def del elif else except False finally for from global if import in is lambda match None nonlocal not or pass raise return True try while with yield'.split(' '));
+  const PY_NAMES = new Set('bool dict enumerate float input int len list map max min print range reversed set sorted str sum tuple zip'.split(' '));
+
+  function highlightPython(source) {
+    const tokens = /#[^\n]*|"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b|\b[A-Za-z_]\w*\b/g;
+    let html = '', at = 0;
+    for (const match of source.matchAll(tokens)) {
+      const token = match[0];
+      const kind = token[0] === '#' ? 'comment' : token[0] === '"' || token[0] === "'" ? 'string' :
+        /^[0-9]/.test(token) ? 'number' : PY_WORDS.has(token) ? 'keyword' : PY_NAMES.has(token) ? 'builtin' : '';
+      html += A.esc(source.slice(at, match.index));
+      html += kind ? `<span class="py-${kind}">${A.esc(token)}</span>` : A.esc(token);
+      at = match.index + token.length;
+    }
+    return html + A.esc(source.slice(at));
+  }
+
+  function mountHighlight(field) {
+    const ink = field.parentElement.querySelector('.code-highlight');
+    function scroll() {
+      ink.scrollTop = field.scrollTop;
+      ink.scrollLeft = field.scrollLeft;
+    }
+    function paint() {
+      ink.innerHTML = highlightPython(field.value) + '\n';
+      scroll();
+    }
+    field.addEventListener('scroll', scroll);
+    field.addEventListener('input', paint);
+    paint();
+  }
+
   V.mountEditor = function (root, initial) {
     const ta = root.querySelector('.editor-area');
     const gut = root.querySelector('.editor-gutter');
     ta.value = initial || '';
+    mountHighlight(ta);
     const sync = () => {
       const n = ta.value.split('\n').length;
       gut.innerHTML = Array.from({ length: n }, (_, i) => i + 1).join('<br>');
@@ -478,7 +416,7 @@
         const s = ta.selectionStart, en = ta.selectionEnd;
         ta.value = ta.value.slice(0, s) + '    ' + ta.value.slice(en);
         ta.selectionStart = ta.selectionEnd = s + 4;
-        sync();
+        ta.dispatchEvent(new Event('input'));
       }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); V.doSubmit(); }
     });
@@ -507,7 +445,7 @@
       if (part.kind === 'locked') {
         part.text.split('\n').forEach((text, i) => {
           if (i) flushLine();
-          line += A.esc(text);
+          line += highlightPython(text);
         });
         continue;
       }
@@ -521,8 +459,9 @@
         const indent = Math.min(part.indent.replace(/\t/g, '    ').length, 12);
         html.push(`<div class="template-block" style="--template-indent:${indent}ch">
           <label class="small muted" for="region-${i}">自由编辑区 ${i + 1}</label>
-          <textarea class="textarea mono" id="region-${i}" data-region rows="5" spellcheck="false">
-${text}</textarea>
+          <div class="code-layer code-layer-block"><pre class="code-highlight" aria-hidden="true"></pre>
+          <textarea class="textarea mono" wrap="off" id="region-${i}" data-region rows="5" spellcheck="false">
+${text}</textarea></div>
         </div>`);
       }
     }
@@ -539,10 +478,9 @@ ${text}</textarea>
       </div>
       <div class="hint">只填写可编辑区域。自由编辑区的基础缩进由系统补齐。</div>
       <div class="flex" style="margin-top:14px">
-        <span class="small muted">时间限制 ${p.time_limit}ms · ${p.testcase_count} 个测试点</span>
+        <span class="small muted">${p.score_mode === 'blanks' ? p.testcase_count + ' 个填空' : '时间限制 ' + p.time_limit + 'ms · ' + p.testcase_count + ' 个测试点'}</span>
         <div class="right flex">
-          <button class="btn" onclick="V.switchTab('desc')">返回题目</button>
-          <button class="btn btn-primary" id="submitBtn" onclick="V.doSubmit()">提交评测</button>
+                    <button class="btn btn-primary" id="submitBtn" onclick="V.doSubmit()">提交评测</button>
         </div>
       </div>`;
     function save() {
@@ -553,12 +491,14 @@ ${text}</textarea>
     box.querySelector('#resetTemplate').addEventListener('click', () => {
       for (const [i, field] of Array.from(box.querySelectorAll('[data-region]')).entries()) {
         field.value = regions[i].text || '';
+        field.dispatchEvent(new Event('input'));
       }
       save();
       box.querySelector('[data-region]').focus();
     });
     for (const field of box.querySelectorAll('[data-region]')) {
       field.addEventListener('input', save);
+      if (field.tagName === 'TEXTAREA') mountHighlight(field);
       field.addEventListener('keydown', (event) => {
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
           event.preventDefault();
@@ -566,13 +506,13 @@ ${text}</textarea>
         } else if (field.tagName === 'TEXTAREA' && event.key === 'Tab' && !event.shiftKey) {
           event.preventDefault();
           field.setRangeText('    ', field.selectionStart, field.selectionEnd, 'end');
-          save();
+          field.dispatchEvent(new Event('input'));
         } else if (field.tagName === 'TEXTAREA' && event.key === 'Enter' && !event.isComposing) {
           const text = field.value.slice(0, field.selectionStart).split('\n').pop();
           const indent = text.match(/^[ \t]*/)[0] + (text.trimEnd().endsWith(':') ? '    ' : '');
           event.preventDefault();
           field.setRangeText('\n' + indent, field.selectionStart, field.selectionEnd, 'end');
-          save();
+          field.dispatchEvent(new Event('input'));
         }
       });
     }
@@ -603,10 +543,10 @@ ${text}</textarea>
     const draftKey = p.editor ? templateDraftKey(p) : 'oj_draft_' + p.id;
     if (p.editor) {
       body.template_version = p.editor.version;
-      body.answers = Array.from(document.querySelectorAll('#pTab [data-region]'), (field) => field.value);
+      body.answers = Array.from(document.querySelectorAll('#problemEditor [data-region]'), (field) => field.value);
       if (body.answers.some((answer) => !answer.trim())) return A.toast('请填写全部可编辑区域', 'err');
     } else {
-      body.code = document.querySelector('#pTab .editor-area')?.value || '';
+      body.code = document.querySelector('#problemEditor .editor-area')?.value || '';
       if (!body.code.trim()) return A.toast('代码不能为空', 'err');
     }
     btn.disabled = true;
@@ -698,6 +638,7 @@ ${text}</textarea>
     const cls = { AC: 'v-ac', WA: 'v-wa', TLE: 'v-tle', MLE: 'v-tle', RE: 'v-re' }[s.status] || 'v-ce';
     const big = { AC: '🎉', WA: '❌', TLE: '⏱️', MLE: '⚠️', RE: '💥', CE: '🧩', PD: '⌛', JD: '⌛', SE: '🛠️' }[s.status] || '❔';
     const label = (A.statusBadge(s.status).match(/>([^<]+)</) || [0, s.status])[1];
+    const unit = s.score_mode === 'blanks' ? '填空' : '测试点';
     const passed = (s.detail || []).filter((x) => x.status === 'AC').length;
 
     view().innerHTML = `
@@ -709,7 +650,7 @@ ${text}</textarea>
         </div>
         <div style="text-align:right">
           <div style="font-size:22px;font-weight:700;letter-spacing:-.02em">${s.score}<span style="font-size:13px;color:#8a93a6"> / 100</span></div>
-          <div class="small muted">${passed} / ${s.detail_count} 测试点通过 · ${s.time_used} ms</div>
+          <div class="small muted">${passed} / ${s.detail_count} ${unit}通过 · ${s.time_used} ms</div>
         </div>
       </div>
 
@@ -718,17 +659,17 @@ ${text}</textarea>
           ${s.message ? `<div class="card"><div class="card-head"><h3>评测信息</h3></div>
             <div class="card-body"><pre class="code" style="border:0;background:#fbfcfe;padding:0">${A.esc(s.message)}</pre></div></div>` : ''}
           <div class="card">
-            <div class="card-head"><h3>测试点结果</h3>
-              <div class="right"><span class="small muted">${s.detail_count} 个测试点</span></div></div>
+            <div class="card-head"><h3>${unit}结果</h3>
+              <div class="right"><span class="small muted">${s.detail_count} 个${unit}</span></div></div>
             <div class="card-body" style="padding:8px 18px 14px">
               ${(s.detail || []).length ? s.detail.map((c) => `
                 <div class="case-row">
-                  <span class="no">测试点 ${c.case}</span>
+                  <span class="no">${unit} ${c.case}</span>
                   ${A.statusBadge(c.status)}
                   <span class="mono small muted">${c.time} ms</span>
                   <span class="msg" title="${A.esc(c.message || '')}">${A.esc(c.message || '')}</span>
                 </div>`).join('') : `<div class="empty" style="padding:26px"><div class="ico">${s.status === 'PD' || s.status === 'JD' ? '⌛' : '📭'}</div>
-                <b>${s.status === 'PD' || s.status === 'JD' ? '正在排队评测…' : '没有测试点明细'}</b>
+                <b>${s.status === 'PD' || s.status === 'JD' ? '正在排队评测…' : '没有评测明细'}</b>
                 <p>${s.status === 'PD' || s.status === 'JD' ? '页面会在 2 秒后自动刷新' : ''}</p></div>`}
             </div>
           </div>
@@ -741,7 +682,7 @@ ${text}</textarea>
               </div>
             </div>
             <div class="card-body" style="padding:0">
-              ${s.code ? `<pre class="code" id="codeBlock" style="border:0;border-radius:0 0 14px 14px">${A.esc(s.code)}</pre>`
+              ${s.code ? `<pre class="code" id="codeBlock" style="border:0;border-radius:0 0 14px 14px">${highlightPython(s.code)}</pre>`
                 : `<div class="empty" style="padding:34px"><div class="ico">🔒</div><b>代码不可见</b><p>${A.esc(s.code_hidden || '')}</p></div>`}
             </div>
           </div>
@@ -1025,7 +966,7 @@ ${text}</textarea>
   // ============================================================ 登录 / 注册
   V.login = async function () {
     A.setCrumb([{ t: '登录' }]);
-    const next = A.query.next || '#/';
+    const next = A.query.next?.startsWith('#/') ? A.query.next : '#/';
     view().innerHTML = `
       <div class="auth-wrap"><div class="auth-card">
         <div class="auth-logo">
@@ -1044,9 +985,6 @@ ${text}</textarea>
             <a href="#/" class="muted">返回首页</a>
           </div>
         </div></div>
-        <div class="small muted" style="text-align:center;margin-top:14px">
-          默认管理员账号 admin / admin123，登录后请及时修改密码
-        </div>
       </div></div>`;
     const el = document.getElementById('lgUser');
     if (el) el.focus();

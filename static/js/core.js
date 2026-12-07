@@ -54,10 +54,6 @@
     const pad = (n) => String(n).padStart(2, '0');
     return (d > 0 ? d + '天 ' : '') + pad(h) + ':' + pad(m) + ':' + pad(s);
   }
-  function initials(name) {
-    if (!name) return '?';
-    return String(name).trim().slice(0, 1).toUpperCase();
-  }
 
   const STATUS = {
     PD: ['等待评测', 'pd'], JD: ['评测中', 'jd'], AC: ['通过', 'ac'], WA: ['答案错误', 'wa'],
@@ -171,7 +167,11 @@
       throw new Error('服务器返回了无法解析的内容（' + res.status + '）');
     }
     if (!res.ok || !data.ok) {
-      if (res.status === 401 && App.user) { App.setUser(null); App.renderTop(); }
+      if (res.status === 401 && App.user) {
+        App.setUser(null);
+        if (App.route === '/') App.rerender();
+        else if (App.route !== '/login' && App.route !== '/register') App.requireLogin();
+      }
       throw new Error((data && data.error) || ('请求失败（' + res.status + '）'));
     }
     return data.data;
@@ -323,7 +323,7 @@
 
   App.closeModal = closeModal; App.confirm = confirmBox; App.prompt = promptBox;
   App.icon = icon; App.fmtTime = fmtTime; App.fmtDate = fmtDate; App.ago = ago;
-  App.remain = remain; App.hms = hms; App.initials = initials;
+  App.remain = remain; App.hms = hms;
   App.statusBadge = statusBadge; App.diffBadge = diffBadge; App.timeBadge = timeBadge;
   App.isAdmin = () => !!(App.user && App.user.role === 'admin');
 
@@ -354,12 +354,7 @@
     const el = document.getElementById('topActions');
     if (!el) return;
     if (App.user) {
-      el.innerHTML = `
-        <a class="pts-chip" href="#/points" title="我的积分">🪙 ${App.user.points} <small>积分</small></a>
-        <a class="flex" href="#/profile" style="color:inherit;gap:8px">
-          <span class="avatar sm">${esc(initials(App.user.display_name))}</span>
-          <span class="small" style="font-weight:600">${esc(App.user.display_name)}</span>
-        </a>`;
+      el.innerHTML = `<a href="#/profile" class="top-account">${esc(App.user.display_name)}</a>`;
     } else {
       el.innerHTML = `
         <a class="btn btn-sm" href="#/login">登录</a>
@@ -397,10 +392,8 @@
     if (App.user) {
       foot.innerHTML = `
         <a class="side-user" href="#/profile">
-          <span class="avatar">${esc(initials(App.user.display_name))}</span>
           <span class="meta">
             <b>${esc(App.user.display_name)}</b>
-            <span>${esc(App.user.level || '')} · ${App.user.points} 积分</span>
           </span>
         </a>`;
     } else {
@@ -414,7 +407,21 @@
     const open = force === undefined ? !sb.classList.contains('open') : force;
     sb.classList.toggle('open', open);
     sc.classList.toggle('show', open);
+    const mobile = window.matchMedia('(max-width: 860px)').matches;
+    const expanded = mobile ? open : !document.body.classList.contains('sidebar-collapsed');
+    document.getElementById('menuToggle').setAttribute('aria-expanded', String(expanded));
   };
+
+  App.toggleSidebar = function () {
+    if (window.matchMedia('(max-width: 860px)').matches) {
+      App.toggleNav();
+    } else {
+      const collapsed = document.body.classList.toggle('sidebar-collapsed');
+      try { localStorage.setItem('oj_sidebar_collapsed', Number(collapsed)); } catch { /* 可继续操作 */ }
+      App.toggleNav(false);
+    }
+  };
+  window.matchMedia('(max-width: 860px)').addEventListener('change', () => App.toggleNav(false));
 
   App.setCrumb = function (parts) {
     document.getElementById('crumb').innerHTML =
@@ -461,7 +468,7 @@
   App.requireLogin = function () {
     if (App.user) return true;
     const back = encodeURIComponent(location.hash || '#/');
-    App.go('#/login?next=' + back);
+    App.go('#/login?next=' + back, true);
     return false;
   };
 
@@ -477,6 +484,11 @@
     document.body.classList.toggle('auth-mode', path === '/login' || path === '/register');
     App.toggleNav(false);
     window.scrollTo({ top: 0 });
+    if (path !== '/' && path !== '/login' && path !== '/register' && !App.user) {
+      view.replaceChildren();
+      App.requireLogin();
+      return;
+    }
 
     let matched = false;
     for (const [re, fn] of ROUTES) {
@@ -517,6 +529,8 @@
 
   // ---------------------------------------------------------- 启动
   App.boot = async function () {
+    try { document.body.classList.toggle('sidebar-collapsed', localStorage.getItem('oj_sidebar_collapsed') === '1'); }
+    catch { /* 使用默认布局 */ }
     try {
       await App.refreshMeta();
     } catch (e) {

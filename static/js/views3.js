@@ -20,7 +20,7 @@
   }
 
   function userLine(u, at) {
-    return `<span class="avatar sm">${A.esc(A.initials(u.display_name))}</span>
+    return `
       <b class="post-author">${A.esc(u.display_name)}</b>
       ${u.role === 'admin' ? '<span class="badge primary">管理员</span>' : ''}
       <span class="muted">·</span><span class="muted">${A.ago(at)}</span>`;
@@ -144,7 +144,7 @@
         <div class="card-body" style="padding-top:6px">
           ${d.replies.length ? d.replies.map((r) => `
             <div class="reply-item">
-              <span class="avatar sm">${A.esc(A.initials(r.user.display_name))}</span>
+
               <div style="flex:1;min-width:0">
                 <div class="flex small" style="gap:6px">
                   <b>${A.esc(r.user.display_name)}</b>

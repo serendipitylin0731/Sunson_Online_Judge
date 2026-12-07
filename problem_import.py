@@ -248,8 +248,33 @@ def _test_order(name):
     return [part if i % 2 == 0 else number_key(part) for i, part in enumerate(parts)]
 
 
-def archive_testcases(content, suffix, max_bytes=MAX_TEST_BYTES):
-    with archive_files(content, suffix, {'.in', '.out'}) as (archive, files):
+def archive_grading_data(content, suffix, max_bytes=MAX_TEST_BYTES):
+    with archive_files(content, suffix, {'.in', '.out', '.txt'}) as (archive, entries):
+        files = {name: entry for name, entry in entries.items() if not name.endswith('.txt')}
+        numbered = {}
+        for name, entry in entries.items():
+            stem = PurePosixPath(name).stem
+            if name.endswith('.txt') and re.fullmatch(r'[0-9]+', stem):
+                if len(stem) > 4 or not 1 <= int(stem) <= MAX_TESTCASES or int(stem) in numbered:
+                    raise ImportProblem('答案文件编号无效或重复「%s」' % entry.filename)
+                numbered[int(stem)] = entry
+        if numbered:
+            if files:
+                raise ImportProblem('同一压缩包请只放填空答案或测试点文件')
+            size = sum(entry.file_size for entry in numbered.values())
+            if size > max_bytes:
+                raise ImportProblem('填空答案解压后超过本次导入的大小限制')
+            if set(numbered) != set(range(1, len(numbered) + 1)):
+                raise ImportProblem('答案文件须从 1.txt 起连续编号')
+            keys = []
+            for i in range(1, len(numbered) + 1):
+                entry = numbered[i]
+                text = _test_text(read_entry(archive, entry, MAX_TEST_FILE_BYTES), entry.filename)
+                answers = list(dict.fromkeys(line.strip() for line in text.splitlines() if line.strip()))
+                if not answers:
+                    raise ImportProblem('答案文件「%s」没有有效答案' % entry.filename)
+                keys.append(answers)
+            return {'score_mode': 'blanks', 'blank_keys': keys, 'testcases': []}, size
         pairs = {}
         for name, entry in files.items():
             stem, ext = name.rsplit('.', 1)
@@ -270,4 +295,4 @@ def archive_testcases(content, suffix, max_bytes=MAX_TEST_BYTES):
                 entry = pairs[stem][ext]
                 case[field] = _test_text(read_entry(archive, entry, MAX_TEST_FILE_BYTES), entry.filename)
             cases.append(case)
-        return cases, size
+        return {'score_mode': 'tests', 'testcases': cases}, size

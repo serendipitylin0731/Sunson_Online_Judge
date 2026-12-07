@@ -219,7 +219,7 @@
           <th class="num" style="width:100px">通过题数</th><th class="num" style="width:100px">积分</th></tr></thead>
         <tbody>${rank.map((u) => `<tr>
           <td><span class="medal ${u.rank <= 3 ? 'm' + u.rank : ''}">${u.rank}</span></td>
-          <td><div class="flex"><span class="avatar sm">${A.esc(A.initials(u.display_name))}</span>
+          <td><div class="flex">
             <div><div class="cell-title">${A.esc(u.display_name)}</div>
             <div class="cell-sub">@${A.esc(u.username)}</div></div></div></td>
           <td class="small muted">${A.esc(u.level)}</td>
@@ -316,7 +316,7 @@
     view().innerHTML = `
       <div class="card" style="margin-bottom:18px">
         <div class="card-body" style="padding:22px 24px;display:flex;gap:18px;align-items:center;flex-wrap:wrap">
-          <span class="avatar lg">${A.esc(A.initials(u.display_name))}</span>
+
           <div style="flex:1;min-width:180px">
             <div class="flex" style="gap:8px">
               <h1 style="font-size:20px">${A.esc(u.display_name)}</h1>
@@ -371,8 +371,8 @@
       box.innerHTML = `<div class="grid grid-2">
         <div class="card"><div class="card-head"><h3>个人资料</h3></div>
           <div class="card-body">
-            <div class="field"><label class="label">昵称</label>
-              <input class="input" id="pfName" value="${A.esc(u.display_name)}"></div>
+            <div class="field"><label class="label">${u.name_locked ? '姓名（已锁定）' : '昵称'}</label>
+              <input class="input" id="pfName" ${u.name_locked ? 'readonly' : ''} value="${A.esc(u.display_name)}"></div>
             <div class="field"><label class="label">邮箱</label>
               <input class="input" id="pfMail" value="${A.esc(u.email || '')}" placeholder="选填"></div>
             <div class="field"><label class="label">个性签名</label>
@@ -390,7 +390,6 @@
               <div class="field"><label class="label">确认新密码</label>
                 <input class="input" type="password" id="pwNew2" autocomplete="new-password"></div>
               <button class="btn btn-primary" onclick="V.savePassword()">更新密码</button>
-              ${u.role === 'admin' ? '<div class="hint" style="color:#b45309">你是管理员，默认密码 admin123 请务必修改。</div>' : ''}
             </div></div>
           <div class="card"><div class="card-body">
             <button class="btn btn-danger" onclick="V.logout()">退出登录</button>
@@ -560,6 +559,7 @@
       id: null, title: '', difficulty: '入门', tags: [], time_limit: 1000, memory_limit: 256,
       visible: true, contest_only: false, description: '', input_desc: '', output_desc: '',
       hint: '', source: '', templated: false, code_template: '',
+      score_mode: 'tests', blank_keys: [],
       samples: [{ input: '', output: '' }], testcases: [{ input: '', output: '' }],
     };
     V.openProblemForm();
@@ -574,6 +574,7 @@
       description: p.description, input_desc: p.input_desc, output_desc: p.output_desc,
       hint: p.hint, source: p.source,
       templated: Boolean(p.code_template), code_template: p.code_template || '',
+      score_mode: p.score_mode || 'tests', blank_keys: p.blank_keys || [],
       samples: (p.samples && p.samples.length) ? p.samples : [{ input: '', output: '' }],
       testcases: (p.testcases && p.testcases.length) ? p.testcases : [{ input: '', output: '' }],
     };
@@ -593,6 +594,7 @@
 
   V.problemFormHtml = function () {
     const f = V.pf;
+    const byBlank = f.templated && f.score_mode === 'blanks';
     const diffs = (A.meta && A.meta.difficulties) || [];
     const tags = (A.meta && A.meta.tags) || [];
     return `
@@ -628,12 +630,17 @@
 
       <div class="field">
         <label class="label" for="pfMode">题型</label>
-        <select class="select" id="pfMode" onchange="V.pf.templated=this.value==='template';document.getElementById('pfTemplate').hidden=!V.pf.templated">
+        <select class="select" id="pfMode" onchange="V.pf.templated=this.value==='template';V.refreshPf()">
           <option value="programming" ${f.templated ? '' : 'selected'}>普通编程</option>
           <option value="template" ${f.templated ? 'selected' : ''}>代码填空 / 局部实现</option>
         </select>
       </div>
       <div class="field" id="pfTemplate" ${f.templated ? '' : 'hidden'}>
+        <label class="label" for="pfScoreMode">填空计分方式</label>
+        <select class="select" id="pfScoreMode" onchange="V.pf.score_mode=this.value;V.refreshPf()">
+          <option value="tests" ${byBlank ? '' : 'selected'}>运行测试点</option>
+          <option value="blanks" ${byBlank ? 'selected' : ''}>按空计分</option>
+        </select>
         <label class="label" for="pfCodeTemplate">Python 代码模板</label>
         <div class="flex template-actions">
           <button type="button" class="btn btn-sm" onclick="V.pfInsertCodeRegion('blank')">插入填空</button>
@@ -641,7 +648,7 @@
         </div>
         <textarea class="textarea mono" id="pfCodeTemplate" rows="8" spellcheck="false"
           placeholder="print({{填空}})" oninput="V.pf.code_template=this.value">${A.esc(f.code_template)}</textarea>
-        <div class="hint">填空只接受单行 Python 表达式。选中完整代码行可标记自由编辑区，选中的代码会作为学生看到的起始代码。</div>
+        <div class="hint">${byBlank ? '按空计分只使用单行填空，与答案文件中的任意一行匹配即可得分。' : '填空接受单行 Python 表达式，也可标记整行作为自由编辑区。'}</div>
       </div>
 
       <div class="field"><label class="label">题目描述</label>
@@ -666,13 +673,15 @@
         <button class="btn btn-sm btn-ghost" style="height:34px;color:#dc2626" onclick="V.pfDelSample(${i})">✕</button>
       </div>`).join('')}
 
-      <div class="section-title" style="margin-top:20px">测试数据（用于判题，学生看不到）
+      <div class="section-title" style="margin-top:20px">${byBlank ? '填空答案' : '测试数据'}
         <div class="flex">
           <input type="file" id="pfArchive" accept=".zip,.rar" hidden onchange="V.pfLoadCases(this.files[0])">
-          <button class="btn btn-sm" onclick="document.getElementById('pfArchive').click()">从 ZIP/RAR 追加</button>
-          <button class="btn btn-sm" onclick="V.pfAddCase()">+ 添加测试点</button>
+          <button class="btn btn-sm" onclick="document.getElementById('pfArchive').click()">导入 ZIP/RAR</button>
+          ${byBlank ? '' : '<button class="btn btn-sm" onclick="V.pfAddCase()">+ 添加测试点</button>'}
         </div></div>
-      <div class="hint" style="margin-bottom:8px">每个测试点 100% ÷ 数量 计分；输出比对会忽略行尾空格和末尾空行。</div>
+      ${byBlank ? `<div class="hint">答案包使用 1.txt、2.txt 依次对应每一空，每行填一种答案。
+        ${f.blank_keys.length ? '已加载 ' + f.blank_keys.length + ' 个空的答案。' : '请选择答案包。'}</div>` : `
+      <div class="hint" style="margin-bottom:8px">测试包包含同名的 .in 和 .out 文件，每个测试点等分。</div>
       <div style="max-height:320px;overflow:auto;padding-right:4px">
       ${f.testcases.map((t, i) => `<div style="display:grid;grid-template-columns:34px 1fr 1fr 34px;gap:8px;margin-bottom:8px;align-items:start">
         <div class="mono small muted" style="padding-top:8px">#${i + 1}</div>
@@ -682,7 +691,7 @@
           oninput="V.pf.testcases[${i}].output=this.value">${A.esc(t.output)}</textarea>
         <button class="btn btn-sm btn-ghost" style="height:34px;color:#dc2626" onclick="V.pfDelCase(${i})">✕</button>
       </div>`).join('')}
-      </div>`;
+      </div>`}`;
   };
 
   V.pfToggleTag = function (el) {
@@ -737,8 +746,16 @@
     try {
       const r = await A.api('POST', '/api/admin/problems/testcases/preview', fd);
       if (V.pf !== form || !document.getElementById('pfArchive')) return;
+      if (r.score_mode === 'blanks') {
+        form.templated = true;
+        form.score_mode = 'blanks';
+        form.blank_keys = r.blank_keys;
+        V.refreshPf();
+        return A.toast(`已载入 ${r.blank_keys.length} 个填空的答案`);
+      }
       const cases = enteredCases(form.testcases);
       if (cases.length + r.testcases.length > 2000) return A.toast('每题最多 2000 个测试点', 'err');
+      form.score_mode = 'tests';
       form.testcases = cases.concat(r.testcases.map((t) => ({ ...t, imported: true })));
       V.refreshPf();
       A.toast(`已追加 ${r.testcases.length} 个测试点，保存题目后生效`);
@@ -759,9 +776,11 @@
     if (!f.title.trim()) return A.toast('请填写题目标题', 'err');
     if (f.templated && !f.code_template.trim()) return A.toast('请填写代码模板并标记可编辑区域', 'err');
     const cases = enteredCases(f.testcases).map(({ input, output }) => ({ input, output }));
-    if (!cases.length) return A.toast('至少需要一个测试点', 'err');
+    const scoreMode = f.templated ? f.score_mode : 'tests';
+    if (scoreMode === 'tests' && !cases.length) return A.toast('至少需要一个测试点', 'err');
+    if (scoreMode === 'blanks' && !f.blank_keys.length) return A.toast('请导入填空答案包', 'err');
     const { templated, ...problem } = f;
-    const payload = { ...problem, code_template: templated ? f.code_template : '', testcases: cases };
+    const payload = { ...problem, code_template: templated ? f.code_template : '', score_mode: scoreMode, testcases: cases };
     try {
       if (f.id) await A.put('/api/admin/problems/' + f.id, payload);
       else await A.post('/api/admin/problems', payload);
@@ -845,7 +864,7 @@
             <td class="center"><input type="checkbox" class="usel" data-id="${u.id}"
               ${V._usel.has(u.id) ? 'checked' : ''} ${u.role === 'admin' ? 'disabled title="管理员账号不参与批量操作"' : ''}
               onchange="V.uselOne(${u.id}, this.checked)"></td>
-            <td><div class="flex"><span class="avatar sm">${A.esc(A.initials(u.display_name))}</span>
+            <td><div class="flex">
               <div><div class="cell-title">${A.esc(u.display_name)}</div>
               <div class="cell-sub">@${A.esc(u.username)}</div></div></div></td>
             <td>${u.role === 'admin' ? '<span class="badge primary">管理员</span>' : '<span class="badge">学生</span>'}</td>
@@ -977,7 +996,7 @@
         <div class="card">
           <div class="card-body" style="padding:16px">
             <div class="flex">
-              <span class="avatar">${A.esc(A.initials(c.name))}</span>
+
               <div style="flex:1;min-width:0">
                 <div class="cell-title" style="font-size:14px">${A.esc(c.name)}</div>
                 <div class="cell-sub">${c.member_count} 名学生</div>
@@ -1053,7 +1072,7 @@
           ${students.map((u) => `
             <label class="check cm-row" data-kw="${A.esc((u.username + ' ' + u.display_name).toLowerCase())}">
               <input type="checkbox" data-id="${u.id}" ${sel.has(u.id) ? 'checked' : ''} onchange="V.cmToggle(${u.id}, this.checked)">
-              <span class="avatar sm">${A.esc(A.initials(u.display_name))}</span>
+
               <span style="flex:1;min-width:0">
                 <span class="cell-title">${A.esc(u.display_name)}</span>
                 <span class="cell-sub">@${A.esc(u.username)}</span>
@@ -1168,7 +1187,7 @@
         <div class="card-head"><h3>需要重点关注的同学</h3><div class="right small muted">按最高相似度排序</div></div>
         <div class="card-body" style="padding:10px 16px">
           ${students.slice(0, 12).map((s) => `<div class="flex" style="padding:7px 0;border-bottom:1px dashed #f1f3f8">
-            <span class="avatar sm">${A.esc(A.initials(s.user.display_name))}</span>
+
             <b class="small">${A.esc(s.user.display_name)}</b>
             <span class="small muted">@${A.esc(s.user.username)}</span>
             <span class="right small muted">与 ${A.esc(s.partner)} 最高 <b style="color:${s.max_similarity >= 0.95 ? '#dc2626' : '#b45309'}">${Math.round(s.max_similarity * 100)}%</b></span>
@@ -1332,42 +1351,20 @@
       title: '批量导入学生账号',
       size: 'lg',
       body: `
-        <div class="import-steps">
-          <div class="import-step">
-            <span class="step-no">1</span>
-            <div><b>下载模板</b>
-              <p class="small muted">模板含「学生名单」和「填写说明」两个工作表，必填列只有用户名。</p></div>
-            <a class="btn btn-sm" href="/api/admin/users/template" download>下载模板 .xlsx</a>
-          </div>
-          <div class="import-step">
-            <span class="step-no">2</span>
-            <div><b>填写名单</b>
-              <p class="small muted">一行一个学生，第一行表头不要删。用户名 3-20 位字母/数字/下划线；密码留空则用下面的默认密码。</p></div>
-          </div>
-          <div class="import-step">
-            <span class="step-no">3</span>
-            <div><b>上传文件</b>
-              <p class="small muted">支持 .xlsx 与 .csv，单次最多 1000 行；空白行自动忽略。</p></div>
-          </div>
-        </div>
-        <div class="field" style="margin-top:16px">
-          <label class="label">选择填好的表格 <span class="req">*</span></label>
+        <a class="btn btn-sm" href="/api/admin/users/template" download>下载 Excel 模板</a>
+        <p class="hint">每行填写账号名、密码，最后一列姓名可选。填入的姓名将在导入后锁定。</p>
+        <div class="field">
+          <label class="label" for="impFile">账号表格</label>
           <input class="input" type="file" id="impFile" accept=".xlsx,.csv">
         </div>
         <div class="form-grid">
-          <div class="field"><label class="label">默认密码</label>
-            <input class="input" id="impPw" value="123456" placeholder="至少 6 位">
-            <p class="hint">表格中密码列留空时使用</p></div>
-          <div class="field"><label class="label">重复用户名处理</label>
+          <div class="field"><label class="label" for="impDup">重复账号</label>
             <select class="select" id="impDup">
-              <option value="skip">跳过，保留原账号</option>
-              <option value="update">更新昵称 / 邮箱 / 密码</option>
-            </select>
-            <p class="hint">已存在的账号不会被重复创建</p></div>
-          <div class="field"><label class="label">导入后状态</label>
+              <option value="skip">跳过</option><option value="update">更新密码</option>
+            </select></div>
+          <div class="field"><label class="label" for="impStatus">导入后状态</label>
             <select class="select" id="impStatus">
-              <option value="active">正常，可立即登录</option>
-              <option value="pending">待审核</option>
+              <option value="active">正常，可立即登录</option><option value="pending">待审核</option>
             </select></div>
         </div>
         <div id="impResult"></div>`,
@@ -1385,7 +1382,6 @@
     if (file.size > 8 * 1024 * 1024) return A.toast('文件不能超过 8MB', 'err');
     const fd = new FormData();
     fd.append('file', file);
-    fd.append('default_password', (document.getElementById('impPw').value || '').trim() || '123456');
     fd.append('on_duplicate', document.getElementById('impDup').value);
     fd.append('status', document.getElementById('impStatus').value);
     const btn = document.getElementById('impBtn');
@@ -1421,9 +1417,6 @@
             <div class="stat"><b style="color:#b45309">${r.skipped}</b><span>跳过</span></div>
             <div class="stat"><b>${r.issue_count}</b><span>问题行</span></div>
           </div>
-          ${r.created ? `<p class="small" style="margin:14px 0 0;padding:10px 12px;background:#eef1ff;border-radius:8px">
-            新生可用「用户名 + 默认密码 <b>${A.esc(r.default_password)}</b>」登录，
-            建议提醒学生首次登录后到个人中心修改密码。</p>` : ''}
         </div>
         ${issues.length ? `<div class="table-wrap" style="border-top:1px solid var(--border)">
           <table class="tbl">

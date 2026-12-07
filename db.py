@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT UNIQUE NOT NULL,
     password TEXT NOT NULL,
     display_name TEXT NOT NULL,
+    name_locked INTEGER NOT NULL DEFAULT 0,
     email TEXT DEFAULT '',
     role TEXT NOT NULL DEFAULT 'user',
     status TEXT NOT NULL DEFAULT 'pending',
@@ -143,6 +144,8 @@ CREATE TABLE IF NOT EXISTS problems (
     visible INTEGER NOT NULL DEFAULT 1,
     contest_only INTEGER NOT NULL DEFAULT 0,
     code_template TEXT NOT NULL DEFAULT '',
+    score_mode TEXT NOT NULL DEFAULT 'tests',
+    blank_keys TEXT NOT NULL DEFAULT '[]',
     created_by INTEGER,
     created_at TEXT NOT NULL
 );
@@ -164,6 +167,8 @@ CREATE TABLE IF NOT EXISTS submissions (
     assignment_id INTEGER,
     lang TEXT NOT NULL DEFAULT 'python3',
     code TEXT NOT NULL,
+    blank_response TEXT NOT NULL DEFAULT '',
+    template_version TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'PD',
     score INTEGER NOT NULL DEFAULT 0,
     time_used INTEGER DEFAULT 0,
@@ -369,6 +374,11 @@ DEFAULT_SETTINGS = {
 MIGRATIONS = [
     ('assignments', 'class_ids', "ALTER TABLE assignments ADD COLUMN class_ids TEXT NOT NULL DEFAULT '[]'"),
     ('problems', 'code_template', "ALTER TABLE problems ADD COLUMN code_template TEXT NOT NULL DEFAULT ''"),
+    ('problems', 'score_mode', "ALTER TABLE problems ADD COLUMN score_mode TEXT NOT NULL DEFAULT 'tests'"),
+    ('problems', 'blank_keys', "ALTER TABLE problems ADD COLUMN blank_keys TEXT NOT NULL DEFAULT '[]'"),
+    ('submissions', 'blank_response', "ALTER TABLE submissions ADD COLUMN blank_response TEXT NOT NULL DEFAULT ''"),
+    ('submissions', 'template_version', "ALTER TABLE submissions ADD COLUMN template_version TEXT NOT NULL DEFAULT ''"),
+    ('users', 'name_locked', "ALTER TABLE users ADD COLUMN name_locked INTEGER NOT NULL DEFAULT 0"),
     ('assignments', 'updated_at', "ALTER TABLE assignments ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
     ('contests', 'updated_at', "ALTER TABLE contests ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
 ]
@@ -406,6 +416,14 @@ def migrate(conn):
         if column not in cols:
             conn.execute(sql)
     ensure_contest_times(conn)
+    conn.execute("""
+        CREATE TRIGGER IF NOT EXISTS users_locked_name
+        BEFORE UPDATE OF display_name,name_locked ON users
+        WHEN OLD.name_locked=1 AND (NEW.display_name<>OLD.display_name OR NEW.name_locked<>1)
+        BEGIN
+            SELECT RAISE(ABORT, '导入的姓名不可修改');
+        END
+    """)
 
 
 def backup_db(keep=7, min_interval_hours=24):

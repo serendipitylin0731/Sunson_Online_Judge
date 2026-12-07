@@ -114,6 +114,21 @@ def _run_one(cwd, stdin_data: bytes, time_limit_ms: int, memory_limit_mb: int, p
     return out or b'', err or b'', int(elapsed), timed_out, rc
 
 
+def grade_blanks(answers, keys):
+    if not keys or len(answers) != len(keys):
+        return 'SE', 0, 0, [], '填空答案包与题目模板不匹配'
+    detail = []
+    passed = 0
+    for i, (answer, accepted) in enumerate(zip(answers, keys), 1):
+        correct = answer.strip() in accepted
+        passed += correct
+        detail.append({'case': i, 'status': 'AC' if correct else 'WA',
+                       'time': 0, 'message': '' if correct else '答案不匹配'})
+    if passed == len(keys):
+        return 'AC', 100, 0, detail, ''
+    return 'WA', min(99, round(passed * 100 / len(keys))), 0, detail, '存在未通过的填空'
+
+
 def judge(code: str, testcases, time_limit: int = 1000, memory_limit: int = 256, python: str = None):
     """返回 (status, score, time_used, detail_list, message)"""
     detail = []
@@ -178,7 +193,7 @@ def judge(code: str, testcases, time_limit: int = 1000, memory_limit: int = 256,
                 'message': msg,
             })
 
-        score = int(round(passed * 100.0 / total))
+        score = 100 if passed == total else min(99, round(passed * 100.0 / total))
         return final_status, score, max_time, detail, ('' if final_status == 'AC' else _summary(final_status))
     except Exception:
         traceback.print_exc()
