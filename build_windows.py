@@ -56,7 +56,7 @@ def build():
         ], check=True, cwd=ROOT)
     output = ROOT / 'dist' / APP_NAME
     add_python(output / 'Python')
-    shutil.copy2(ROOT / 'README.txt', output / 'README.txt')
+    shutil.copy2(ROOT / 'README.md', output / 'README.md')
     shutil.copytree(ROOT / 'examples', output / 'examples')
     package = ROOT / 'dist' / f'{APP_NAME}-Windows.zip'
     with ZipFile(package, 'w', compression=ZIP_DEFLATED, compresslevel=5) as archive:
