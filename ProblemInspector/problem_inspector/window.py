@@ -1,0 +1,244 @@
+"""题目验收桌面窗口。"""
+from pathlib import Path
+from queue import Empty, Queue
+from threading import Thread
+import tkinter as tk
+from tkinter import filedialog, ttk
+
+from .inspect_files import Finding, IMPORT_OPTIONS, Report, STATUS_LABELS, inspect_files
+
+BACKGROUND = '#f1f5f9'
+PANEL = '#ffffff'
+INK = '#10253a'
+MUTED = '#4b637b'
+ACCENT = '#1458b0'
+COLORS = {'pass': '#146139', 'draft': '#835620', 'error': '#a12839', 'note': MUTED}
+
+
+class InspectorWindow:
+    def __init__(self, root, initial_file=''):
+        self.root = root
+        self.messages = Queue()
+        self.report = None
+        self.busy = False
+        self.primary = tk.StringVar(value=initial_file)
+        self.companion = tk.StringVar()
+        self.python = tk.StringVar()
+        self.mode = tk.StringVar(value=next(iter(IMPORT_OPTIONS)))
+        self.status = tk.StringVar(value='等待选择题目')
+        self.counts = {key: tk.StringVar(value=f'{label}  0') for key, label in STATUS_LABELS.items()}
+        self._configure()
+        self._build()
+        self.primary.trace_add('write', self._update_companion)
+        self.mode.trace_add('write', self._update_companion)
+        self._update_companion()
+        root.protocol('WM_DELETE_WINDOW', self._close)
+
+    def _configure(self):
+        self.root.title('题目验收工具')
+        self.root.geometry('870x680')
+        self.root.minsize(715, 610)
+        self.root.configure(bg=BACKGROUND)
+        self.root.option_add('*Font', ('Microsoft YaHei UI', 10))
+        style = ttk.Style(self.root)
+        style.theme_use('clam')
+        style.configure('Surface.TFrame', background=PANEL)
+        style.configure('Surface.TLabel', background=PANEL, foreground=INK)
+        style.configure('Muted.TLabel', background=PANEL, foreground=MUTED)
+        style.configure('Primary.TButton', background=ACCENT, foreground='white', padding=(24, 7))
+        style.map('Primary.TButton', background=[('disabled', '#dce6f0'), ('active', '#10468b')],
+                  foreground=[('disabled', MUTED)])
+        style.configure('TButton', padding=(10, 5), foreground=INK)
+        style.configure('TEntry', padding=5)
+        style.configure('TCombobox', padding=5)
+        style.configure('Treeview', rowheight=28, fieldbackground=PANEL, background=PANEL, foreground=INK)
+        style.configure('Treeview.Heading', padding=(8, 5), background='#e9f0f7', foreground=INK)
+        style.map('Treeview', background=[('selected', '#d9e9fb')], foreground=[('selected', INK)])
+        style.configure('Horizontal.TProgressbar', background=ACCENT)
+
+    def _build(self):
+        top = tk.Frame(self.root, background='#132c45', padx=26, pady=15)
+        top.pack(fill='x')
+        tk.Label(top, text='题目验收工具', bg=top['bg'], fg='white', font=('Microsoft YaHei UI', 20, 'bold')).pack(anchor='w')
+        tk.Label(top, text='检查题面和数据包，在本机运行标程。', bg=top['bg'], fg='#c6ddf5').pack(anchor='w', pady=(3, 0))
+
+        content = tk.Frame(self.root, background=BACKGROUND, padx=18, pady=13)
+        content.pack(fill='both', expand=True)
+        form = ttk.Frame(content, style='Surface.TFrame', padding=(16, 12))
+        form.pack(fill='x')
+        form.columnconfigure(1, weight=1)
+        ttk.Label(form, text='导入方式', style='Surface.TLabel').grid(row=0, column=0, sticky='w', padx=(0, 12))
+        mode = ttk.Combobox(form, textvariable=self.mode, values=tuple(IMPORT_OPTIONS), state='readonly', width=33)
+        mode.grid(row=0, column=1, sticky='w', pady=(0, 4))
+        self.fields = [mode]
+        self.fields.extend(self._path_row(form, 1, '题面或题目包', self.primary,
+                                         [('Markdown 或压缩包', '*.md *.zip *.rar'), ('所有文件', '*')]))
+        self.data_controls = self._path_row(form, 2, '配套数据包', self.companion,
+                                            [('ZIP / RAR', '*.zip *.rar')])
+        self.fields.extend(self.data_controls)
+        self.fields.extend(self._path_row(form, 3, 'Python（可选）', self.python,
+                                         [('Python 程序', '*.exe'), ('所有文件', '*')]))
+        ttk.Label(form, text='分开导入时选 .md 和配套数据包。Python 留空使用内置解释器。',
+                  style='Muted.TLabel').grid(row=4, column=0, columnspan=3, sticky='w', pady=(5, 0))
+
+        action = ttk.Frame(content, style='Surface.TFrame', padding=(16, 0, 16, 10))
+        action.pack(fill='x')
+        action.columnconfigure(0, weight=1)
+        ttk.Label(action, textvariable=self.status, style='Muted.TLabel').grid(row=0, column=0, sticky='w')
+        self.progress = ttk.Progressbar(action, length=110, mode='indeterminate')
+        self.progress.grid(row=0, column=1, padx=12)
+        self.start_button = ttk.Button(action, style='Primary.TButton', text='开始检查', command=self.start)
+        self.start_button.grid(row=0, column=2)
+        self.progress.grid_remove()
+
+        result = ttk.Frame(content, style='Surface.TFrame', padding=(16, 11))
+        result.pack(fill='both', expand=True, pady=(11, 0))
+        result.columnconfigure(0, weight=1)
+        result.rowconfigure(1, weight=1)
+        summary = ttk.Frame(result, style='Surface.TFrame')
+        summary.grid(row=0, column=0, sticky='ew', pady=(0, 8))
+        for key, variable in self.counts.items():
+            label = ttk.Label(summary, textvariable=variable, style='Surface.TLabel', foreground=COLORS[key])
+            label.pack(side='left', padx=(0, 22))
+        self.copy_button = ttk.Button(summary, text='复制报告', command=self._copy, state='disabled')
+        self.copy_button.pack(side='right')
+
+        table = ttk.Frame(result, style='Surface.TFrame')
+        table.grid(row=1, column=0, sticky='nsew')
+        self.tree = ttk.Treeview(table, columns=('title', 'status', 'summary'), show='headings',
+                                 selectmode='browse', height=4)
+        for key, label, width in (('title', '题目或文件', 222), ('status', '结果', 88), ('summary', '检查反馈', 390)):
+            self.tree.heading(key, text=label, anchor='w')
+            self.tree.column(key, width=width, minwidth=70, stretch=key != 'status')
+        for status, color in COLORS.items():
+            self.tree.tag_configure(status, foreground=color)
+        self.tree.bind('<<TreeviewSelect>>', self._show_selected)
+        scroll = ttk.Scrollbar(table, command=self.tree.yview)
+        scroll.pack(side='right', fill='y')
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(fill='both', expand=True)
+
+        details = ttk.Frame(result, style='Surface.TFrame')
+        details.grid(row=2, column=0, sticky='ew', pady=(8, 0))
+        self.details = tk.Text(details, height=4, wrap='word', background='#f4f8fc', foreground=INK,
+                               padx=10, pady=7, relief='flat', state='disabled')
+        scroll = ttk.Scrollbar(details, command=self.details.yview)
+        scroll.pack(side='right', fill='y')
+        self.details.configure(yscrollcommand=scroll.set)
+        self.details.pack(fill='both', expand=True)
+        self._detail_text('检查完成后点击任一结果，查看完整反馈。请只检查自己信任的 main.py。')
+
+    def _path_row(self, form, row, label, value, filetypes):
+        ttk.Label(form, text=label, style='Surface.TLabel').grid(row=row, column=0, sticky='w', padx=(0, 12))
+        entry = ttk.Entry(form, textvariable=value)
+        entry.grid(row=row, column=1, sticky='ew', pady=3)
+
+        def browse():
+            path = filedialog.askopenfilename(parent=self.root, title=f'选择{label}', filetypes=filetypes)
+            if path:
+                value.set(path)
+
+        button = ttk.Button(form, text='浏览…', command=browse)
+        button.grid(row=row, column=2, padx=(8, 0))
+        return entry, button
+
+    def _update_companion(self, *_):
+        suffix = Path(self.primary.get().strip()).suffix.lower()
+        enabled = not self.busy and suffix not in ('.zip', '.rar') and self.mode.get() != '批量题目包'
+        for control in self.data_controls:
+            control.state(['!disabled' if enabled else 'disabled'])
+        if not self.busy and not enabled:
+            self.companion.set('')
+
+    def start(self):
+        if self.busy:
+            return
+        primary = self.primary.get().strip()
+        companion = self.companion.get().strip()
+        python = self.python.get().strip()
+        mode, kind = IMPORT_OPTIONS[self.mode.get()]
+        self.busy = True
+        for control in (*self.fields, self.start_button, self.copy_button):
+            control.state(['disabled'])
+        self.status.set('正在读取所选文件…')
+        self._detail_text('验收进行中。')
+        self.tree.delete(*self.tree.get_children())
+        for key, variable in self.counts.items():
+            variable.set(f'{STATUS_LABELS[key]}  0')
+        self.report = None
+        self.progress.grid()
+        self.progress.start(12)
+
+        def work():
+            try:
+                report = inspect_files(primary, companion, mode=mode, kind=kind, python=python,
+                                       progress=lambda i, total, name: self.messages.put(('progress', (i, total, name))))
+            except Exception as exc:
+                report = Report([Finding(Path(primary).name or '题目文件', 'error', f'检查未能完成：{exc}')])
+            self.messages.put(('complete', report))
+
+        Thread(target=work, daemon=True).start()
+        self.root.after(80, self._poll)
+
+    def _poll(self):
+        while True:
+            try:
+                event, value = self.messages.get_nowait()
+            except Empty:
+                self.root.after(80, self._poll)
+                return
+            if event == 'complete':
+                self._show_report(value)
+                return
+            index, total, filename = value
+            ellipsis = '…' if len(filename) > 35 else ''
+            self.status.set(f'正在检查 {index}/{total}   {filename[:35]}{ellipsis}')
+
+    def _show_report(self, report):
+        self.report = report
+        self.busy = False
+        self.progress.stop()
+        self.progress.grid_remove()
+        for control in (*self.fields, self.start_button, self.copy_button):
+            control.state(['!disabled'])
+        self._update_companion()
+        self.status.set('检查完成')
+        for key, count in report.counts.items():
+            self.counts[key].set(f'{STATUS_LABELS[key]}  {count}')
+        for index, finding in enumerate(report.findings):
+            self.tree.insert('', 'end', iid=str(index), tags=(finding.status,),
+                             values=(finding.title, STATUS_LABELS[finding.status], finding.reason.split('\n')[0]))
+        index = next((index for index, row in enumerate(report.findings) if row.status == 'error'), 0)
+        self.tree.selection_set(str(index))
+        self.tree.see(str(index))
+        self._show_selected()
+
+    def _show_selected(self, _event=None):
+        selected = self.tree.selection()
+        if selected and self.report:
+            finding = self.report.findings[int(selected[0])]
+            self._detail_text(f'{finding.title} · {STATUS_LABELS[finding.status]}\n{finding.reason}')
+
+    def _detail_text(self, text):
+        self.details.configure(state='normal')
+        self.details.delete('1.0', 'end')
+        self.details.insert('1.0', text)
+        self.details.configure(state='disabled')
+
+    def _copy(self):
+        if self.report:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.report.as_text())
+            self.status.set('报告已复制')
+
+    def _close(self):
+        if self.busy:
+            self.status.set('请等待当前检查完成')
+            return
+        self.root.destroy()
+
+
+def open_window(initial_file=''):
+    root = tk.Tk()
+    InspectorWindow(root, initial_file)
+    root.mainloop()

@@ -316,10 +316,13 @@ Donkey_oj/
 ├─ oj/                 服务端、数据库、评测和导入导出
 ├─ static/             浏览器页面、样式和脚本
 ├─ templates/          可下载的题面模板和样板题 ZIP
+├─ ProblemInspector/   教师端独立验题工具
 ├─ tools/              局域网诊断、登录解锁和题库维护
 ├─ docs/               详细使用说明
 └─ data/               数据库、上传、备份和本机运行文件
 ```
+
+教师端可在自己的电脑上运行验题工具。Windows 打包和验题方法见[验题工具说明](ProblemInspector/README.md)。
 
 ## 维护与排查
 
