@@ -426,6 +426,7 @@ table.tbl td.center, table.tbl th.center { text-align: center; }
 .tabs.pill { border: 0; gap: 6px; margin-bottom: 16px; }
 .tabs.pill .tab { border: 0; border-radius: 8px; padding: 7px 12px; margin: 0; }
 .tabs.pill .tab.on { background: var(--primary-soft); }
+.profile-tabs .tab { margin-bottom: 0; }
 
 /* ---------------- 进度 ---------------- */
 .progress { height: 6px; border-radius: 999px; background: #eef0f7; overflow: hidden; }

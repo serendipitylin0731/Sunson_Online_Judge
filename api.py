@@ -91,6 +91,7 @@ def public_user(u):
     u = dict(u)
     return {
         'id': u['id'], 'username': u['username'], 'display_name': u['display_name'],
+        'real_name': u.get('real_name', ''),
         'name_locked': bool(u.get('name_locked')),
         'email': u.get('email', ''), 'role': u['role'], 'status': u['status'],
         'points': u['points'], 'bio': u.get('bio', ''),
@@ -554,10 +555,18 @@ def api_update_profile(req):
         uid = req.user['id']
         user = db.one(conn.execute('SELECT * FROM users WHERE id=?', (uid,)))
         need(user, '账号不存在', 404)
-        display = (b.get('display_name', user['display_name']) or '').strip()
-        need(not user['name_locked'] or display == user['display_name'], '导入的姓名不可修改', 403)
+        display = b.get('display_name', user['display_name'])
+        real_name = b.get('real_name', user['real_name'])
+        need(isinstance(display, str), '昵称须为文本')
+        need(isinstance(real_name, str), '真实姓名须为文本')
+        display = display.strip()
+        real_name = real_name.strip()
+        need(not user['name_locked'] or (display == user['display_name'] and real_name == user['real_name']),
+             '导入的姓名不可修改', 403)
         need(1 <= len(display) <= 20, '昵称长度需为 1-20')
-        conn.execute('UPDATE users SET display_name=?, bio=?, email=? WHERE id=?', (display, bio, email, uid))
+        need(len(real_name) <= 20, '真实姓名最多 20 个字符')
+        conn.execute('UPDATE users SET display_name=?, real_name=?, bio=?, email=? WHERE id=?',
+                     (display, real_name, bio, email, uid))
         u = db.one(conn.execute('SELECT * FROM users WHERE id=?', (uid,)))
         return {'user': public_user(u)}
 
@@ -1961,9 +1970,9 @@ def api_admin_users_import(req):
                 updated += 1
             else:
                 conn.execute(
-                    "INSERT INTO users(username,password,display_name,name_locked,role,status,created_at) "
-                    "VALUES(?,?,?,?,'user',?,?)",
-                    (username, hash_cache[pwd], name or username, int(bool(name)), status, db.now_str()))
+                    "INSERT INTO users(username,password,display_name,real_name,name_locked,role,status,created_at) "
+                    "VALUES(?,?,?,?,?,'user',?,?)",
+                    (username, hash_cache[pwd], name or username, name, int(bool(name)), status, db.now_str()))
                 created += 1
     return {'created': created, 'updated': updated, 'skipped': skipped, 'total': len(body_rows),
             'issues': issues[:300], 'issue_count': len(issues)}

@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT UNIQUE NOT NULL,
     password TEXT NOT NULL,
     display_name TEXT NOT NULL,
+    real_name TEXT NOT NULL DEFAULT '',
     name_locked INTEGER NOT NULL DEFAULT 0,
     email TEXT DEFAULT '',
     role TEXT NOT NULL DEFAULT 'user',
@@ -380,7 +381,7 @@ DEFAULT_SETTINGS = {
     'judge_workers': '2',
     'judge_python': '',
     'plagiarism_threshold': '0.80',
-    'footer_text': '开发人员：Donkey _serendipity',
+    'footer_text': '开发人员：Donkey、_serendipity',
     # 登录保护：同一 IP / 同一账号在 lock_seconds 内失败达到上限就暂时拒绝登录
     'login_guard': '1',
     'login_ip_limit': '10',
@@ -397,6 +398,7 @@ MIGRATIONS = [
     ('submissions', 'blank_response', "ALTER TABLE submissions ADD COLUMN blank_response TEXT NOT NULL DEFAULT ''"),
     ('submissions', 'template_version', "ALTER TABLE submissions ADD COLUMN template_version TEXT NOT NULL DEFAULT ''"),
     ('users', 'name_locked', "ALTER TABLE users ADD COLUMN name_locked INTEGER NOT NULL DEFAULT 0"),
+    ('users', 'real_name', "ALTER TABLE users ADD COLUMN real_name TEXT NOT NULL DEFAULT ''"),
     ('assignments', 'updated_at', "ALTER TABLE assignments ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
     ('contests', 'updated_at', "ALTER TABLE contests ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
 ]
@@ -442,6 +444,17 @@ def migrate(conn):
             SELECT RAISE(ABORT, '导入的姓名不可修改');
         END
     """)
+    conn.execute("UPDATE users SET real_name=display_name WHERE name_locked=1 AND real_name='' AND display_name<>''")
+    conn.execute("""
+        CREATE TRIGGER IF NOT EXISTS users_locked_real_name
+        BEFORE UPDATE OF real_name ON users
+        WHEN OLD.name_locked=1 AND NEW.real_name IS NOT OLD.real_name
+        BEGIN
+            SELECT RAISE(ABORT, '导入的姓名不可修改');
+        END
+    """)
+    conn.execute("UPDATE settings SET value=? WHERE key='footer_text' AND value=?",
+                 (DEFAULT_SETTINGS['footer_text'], '开发人员：Donkey _serendipity'))
     conn.executemany('UPDATE problems SET difficulty=? WHERE difficulty=?',
                      ((current, old) for old, current in LEGACY_DIFFICULTIES.items()))
     old_points = get_setting(conn, 'difficulty_points')

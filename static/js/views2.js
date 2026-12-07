@@ -305,13 +305,18 @@
   };
 
   // ============================================================ 个人中心
-  V.profileTab = 'subs';
-  V.profile = async function () {
+  let profileRender = 0;
+  V.profile = async function (tab = 'set') {
     if (!A.requireLogin()) return;
+    const render = ++profileRender;
     const d = await A.refreshMe();
+    if (render !== profileRender || A.route !== '/profile') return;
+    if (!d) {
+      if (A.requireLogin()) throw new Error('账号资料加载失败');
+      return;
+    }
     const u = d.user, st = d.stats;
     A.setCrumb([{ t: '个人中心' }]);
-    const tab = V.profileTab;
 
     view().innerHTML = `
       <div class="card" style="margin-bottom:18px">
@@ -335,10 +340,10 @@
         </div>
       </div>
 
-      <div class="tabs">
-        <button class="tab ${tab === 'subs' ? 'on' : ''}" onclick="V.profileTab='subs';V.profile()">我的提交</button>
-        <button class="tab ${tab === 'red' ? 'on' : ''}" onclick="V.profileTab='red';V.profile()">我的兑换</button>
-        <button class="tab ${tab === 'set' ? 'on' : ''}" onclick="V.profileTab='set';V.profile()">账号设置</button>
+      <div class="tabs profile-tabs">
+        <button class="tab ${tab === 'set' ? 'on' : ''}" onclick="V.profile()">账号设置</button>
+        <button class="tab ${tab === 'subs' ? 'on' : ''}" onclick="V.profile('subs')">我的提交</button>
+        <button class="tab ${tab === 'red' ? 'on' : ''}" onclick="V.profile('red')">我的兑换</button>
       </div>
       <div id="pfBody"></div>`;
 
@@ -368,61 +373,81 @@
     }
 
     if (tab === 'set') {
-      box.innerHTML = `<div class="grid grid-2">
-        <div class="card"><div class="card-head"><h3>个人资料</h3></div>
-          <div class="card-body">
-            <div class="field"><label class="label">${u.name_locked ? '姓名（已锁定）' : '昵称'}</label>
-              <input class="input" id="pfName" ${u.name_locked ? 'readonly' : ''} value="${A.esc(u.display_name)}"></div>
-            <div class="field"><label class="label">邮箱</label>
-              <input class="input" id="pfMail" value="${A.esc(u.email || '')}" placeholder="选填"></div>
-            <div class="field"><label class="label">个性签名</label>
-              <textarea class="textarea" id="pfBio" rows="3" placeholder="介绍一下自己">${A.esc(u.bio || '')}</textarea></div>
-            <button class="btn btn-primary" onclick="V.saveProfile()">保存资料</button>
-          </div></div>
-
-        <div style="display:flex;flex-direction:column;gap:16px">
-          <div class="card"><div class="card-head"><h3>修改密码</h3></div>
-            <div class="card-body">
-              <div class="field"><label class="label">原密码</label>
-                <input class="input" type="password" id="pwOld" autocomplete="current-password"></div>
-              <div class="field"><label class="label">新密码</label>
-                <input class="input" type="password" id="pwNew" autocomplete="new-password" placeholder="至少 6 位"></div>
-              <div class="field"><label class="label">确认新密码</label>
-                <input class="input" type="password" id="pwNew2" autocomplete="new-password"></div>
-              <button class="btn btn-primary" onclick="V.savePassword()">更新密码</button>
-            </div></div>
-          <div class="card"><div class="card-body">
-            <button class="btn btn-danger" onclick="V.logout()">退出登录</button>
-          </div></div>
-        </div>
+      box.innerHTML = `<div class="card"><div class="card-head"><h3>个人资料</h3></div>
+        <form class="card-body" id="profileForm" onsubmit="event.preventDefault(); V.saveProfile(this)">
+          <div class="form-grid">
+            ${u.name_locked ? '' : `<div class="field"><label class="label" for="pfName">昵称</label>
+              <input class="input" id="pfName" name="display_name" required maxlength="20" value="${A.esc(u.display_name)}"></div>`}
+            <div class="field"><label class="label" for="pfRealName">真实姓名</label>
+              <input class="input" id="pfRealName" name="real_name" autocomplete="name" maxlength="20" value="${A.esc(u.real_name || '')}"
+                ${u.name_locked ? 'readonly aria-describedby="pfNameLocked"' : 'placeholder="选填"'}>
+              ${u.name_locked ? '<div class="hint" id="pfNameLocked">由教师导入，姓名已锁定。</div>' : ''}
+            </div>
+            <div class="field"><label class="label" for="pfMail">邮箱</label>
+              <input class="input" id="pfMail" name="email" inputmode="email" autocomplete="email" value="${A.esc(u.email || '')}" placeholder="选填"></div>
+          </div>
+          <div class="field"><label class="label" for="pfBio">个性签名</label>
+            <textarea class="textarea" id="pfBio" name="bio" rows="3" placeholder="介绍一下自己">${A.esc(u.bio || '')}</textarea></div>
+          <div class="flex" style="flex-wrap:wrap">
+            <button class="btn btn-primary" type="submit">保存资料</button>
+            <button class="btn" type="button" onclick="V.openPasswordDialog()">修改密码</button>
+            <button class="btn btn-danger right" type="button" onclick="V.logout()">退出登录</button>
+          </div>
+        </form>
       </div>`;
     }
   };
 
-  V.saveProfile = async function () {
+  V.saveProfile = async function (form) {
+    const fields = form.elements;
+    const data = { email: fields.email.value.trim(), bio: fields.bio.value.trim() };
+    if (fields.display_name) data.display_name = fields.display_name.value.trim();
+    if (!fields.real_name.readOnly) data.real_name = fields.real_name.value.trim();
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
     try {
-      const r = await A.post('/api/auth/profile', {
-        display_name: document.getElementById('pfName').value.trim(),
-        email: document.getElementById('pfMail').value.trim(),
-        bio: document.getElementById('pfBio').value.trim(),
-      });
-      A.user = r.user; A.renderTop(); A.renderSide();
-      A.toast('资料已保存'); V.profile();
+      const r = await A.post('/api/auth/profile', data);
+      A.setUser(r.user);
+      A.toast('资料已保存');
+      if (form.isConnected && A.route === '/profile') await V.profile();
     } catch (e) { A.toast(e.message, 'err'); }
+    finally { submit.disabled = false; }
   };
 
-  V.savePassword = async function () {
-    const oldp = document.getElementById('pwOld').value;
-    const np = document.getElementById('pwNew').value;
-    const np2 = document.getElementById('pwNew2').value;
-    if (np !== np2) return A.toast('两次输入的新密码不一致', 'err');
+  V.openPasswordDialog = function () {
+    A.modal({
+      title: '修改密码',
+      size: 'sm',
+      body: `<form id="profilePasswordForm" onsubmit="event.preventDefault(); V.savePassword(this)">
+        <div class="field"><label class="label" for="pwOld">原密码</label>
+          <input class="input" type="password" id="pwOld" name="old_password" autocomplete="current-password" required></div>
+        <div class="field"><label class="label" for="pwNew">新密码</label>
+          <input class="input" type="password" id="pwNew" name="new_password" autocomplete="new-password" required minlength="6" placeholder="至少 6 位"></div>
+        <div class="field"><label class="label" for="pwNew2">确认新密码</label>
+          <input class="input" type="password" id="pwNew2" name="confirmation" autocomplete="new-password" required></div>
+      </form>`,
+      footer: `<button class="btn" type="button" onclick="App.closeModal()">取消</button>
+        <button class="btn btn-primary" id="profilePasswordSubmit" type="submit" form="profilePasswordForm">更新密码</button>`,
+      onMount(el) {
+        el.setAttribute('role', 'dialog');
+        el.setAttribute('aria-label', '修改密码');
+        el.setAttribute('aria-modal', 'true');
+        el.querySelector('#pwOld').focus();
+      },
+    });
+  };
+
+  V.savePassword = async function (form) {
+    const { old_password, new_password, confirmation } = form.elements;
+    if (new_password.value !== confirmation.value) return A.toast('两次输入的新密码不一致', 'err');
+    const submit = document.getElementById('profilePasswordSubmit');
+    submit.disabled = true;
     try {
-      await A.post('/api/auth/password', { old_password: oldp, new_password: np });
+      await A.post('/api/auth/password', { old_password: old_password.value, new_password: new_password.value });
+      if (form.isConnected) A.closeModal();
       A.toast('密码已更新');
-      document.getElementById('pwOld').value = '';
-      document.getElementById('pwNew').value = '';
-      document.getElementById('pwNew2').value = '';
     } catch (e) { A.toast(e.message, 'err'); }
+    finally { submit.disabled = false; }
   };
 
   V.logout = async function () {
