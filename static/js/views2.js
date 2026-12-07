@@ -474,7 +474,7 @@
     const d = await A.get('/api/admin/overview');
     const s = d.stats;
     const box = document.getElementById('adBody');
-    const statusName = { AC: '通过', WA: '答案错误', TLE: '超时', RE: '运行错误', CE: '语法错误', PD: '等待' };
+    const statusName = { AC: '通过', WA: '答案错误', TLE: '超时', MLE: '超出内存限制', RE: '运行错误', CE: '语法错误', PD: '等待' };
     const maxC = Math.max(1, ...d.by_status.map((x) => x.c));
     box.innerHTML = `
       <div class="grid grid-4" style="margin-bottom:18px">
@@ -646,7 +646,11 @@
       </div>`).join('')}
 
       <div class="section-title" style="margin-top:20px">测试数据（用于判题，学生看不到）
-        <button class="btn btn-sm" onclick="V.pfAddCase()">+ 添加测试点</button></div>
+        <div class="flex">
+          <input type="file" id="pfArchive" accept=".zip,.rar" hidden onchange="V.pfLoadCases(this.files[0])">
+          <button class="btn btn-sm" onclick="document.getElementById('pfArchive').click()">从 ZIP/RAR 追加</button>
+          <button class="btn btn-sm" onclick="V.pfAddCase()">+ 添加测试点</button>
+        </div></div>
       <div class="hint" style="margin-bottom:8px">每个测试点 100% ÷ 数量 计分；输出比对会忽略行尾空格和末尾空行。</div>
       <div style="max-height:320px;overflow:auto;padding-right:4px">
       ${f.testcases.map((t, i) => `<div style="display:grid;grid-template-columns:34px 1fr 1fr 34px;gap:8px;margin-bottom:8px;align-items:start">
@@ -671,6 +675,27 @@
   V.pfAddCase = function () { V.pf.testcases.push({ input: '', output: '' }); V.refreshPf(); };
   V.pfDelCase = function (i) { V.pf.testcases.splice(i, 1); if (!V.pf.testcases.length) V.pf.testcases.push({ input: '', output: '' }); V.refreshPf(); };
 
+  function enteredCases(cases) {
+    return cases.filter((t) => t.id || t.imported || t.input || t.output);
+  }
+
+  V.pfLoadCases = async function (file) {
+    if (!file) return;
+    const form = V.pf;
+    document.getElementById('pfArchive').value = '';
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const r = await A.api('POST', '/api/admin/problems/testcases/preview', fd);
+      if (V.pf !== form || !document.getElementById('pfArchive')) return;
+      const cases = enteredCases(form.testcases);
+      if (cases.length + r.testcases.length > 2000) return A.toast('每题最多 2000 个测试点', 'err');
+      form.testcases = cases.concat(r.testcases.map((t) => ({ ...t, imported: true })));
+      V.refreshPf();
+      A.toast(`已追加 ${r.testcases.length} 个测试点，保存题目后生效`);
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
   V.refreshPf = function () {
     const body = document.querySelector('.modal-body');
     if (!body) return;
@@ -683,7 +708,7 @@
     const f = V.pf;
     f.title = (document.getElementById('fTitle') || {}).value || f.title;
     if (!f.title.trim()) return A.toast('请填写题目标题', 'err');
-    const cases = f.testcases.filter((t) => (t.input || '').length || (t.output || '').length);
+    const cases = enteredCases(f.testcases).map(({ input, output }) => ({ input, output }));
     if (!cases.length) return A.toast('至少需要一个测试点', 'err');
     const payload = { ...f, testcases: cases };
     try {
@@ -1157,27 +1182,17 @@
       title: '批量导入题目',
       size: 'lg',
       body: `
-        <div class="import-steps">
-          <div class="import-step">
-            <span class="step-no">1</span>
-            <div><b>下载模板</b>
-              <p class="small muted">模板有「题目列表」「测试数据」「填写说明」三个工作表，题面与数据分开填。</p></div>
-            <a class="btn btn-sm" href="/api/admin/problems/template" download>下载模板 .xlsx</a>
-          </div>
-          <div class="import-step">
-            <span class="step-no">2</span>
-            <div><b>填写题目</b>
-              <p class="small muted">一行一道题，标题必填；「序号」用来把「测试数据」表的测试点对到题目上。</p></div>
-          </div>
-          <div class="import-step">
-            <span class="step-no">3</span>
-            <div><b>填写测试数据</b>
-              <p class="small muted">一行一个测试点，同一个序号可以写多行；没有测试点的题目导入后无法评测。</p></div>
-          </div>
+        <div class="flex">
+          <a class="btn btn-sm" href="/api/admin/problems/template.md" download>下载单题 .md 模板</a>
         </div>
+        <p class="small muted">Markdown 文件名即题目标题。批量导入时打成 ZIP 或 RAR，在同一文件夹内用「题目标题.md」配对「题目标题.zip」或「题目标题.rar」。测试包内按文件名配对 .in 和 .out。</p>
         <div class="field" style="margin-top:16px">
-          <label class="label">选择填好的表格 <span class="req">*</span></label>
-          <input class="input" type="file" id="pimpFile" accept=".xlsx,.csv">
+          <label class="label" for="pimpFile">题目文件 <span class="req">*</span></label>
+          <input class="input" type="file" id="pimpFile" accept=".md,.zip,.rar" onchange="V.pimpFileChanged(this)">
+        </div>
+        <div class="field" id="pimpArchiveField" hidden>
+          <label class="label" for="pimpArchive">单题测试数据（可选）</label>
+          <input class="input" type="file" id="pimpArchive" accept=".zip,.rar">
         </div>
         <div class="field"><label class="label">同名题目处理</label>
           <select class="select" id="pimpDup">
@@ -1191,23 +1206,37 @@
     V._pimporting = false;
   };
 
+  V.pimpFileChanged = function (input) {
+    document.getElementById('pimpArchiveField').hidden = !input.files[0]?.name.toLowerCase().endsWith('.md');
+    document.getElementById('pimpArchive').value = '';
+  };
+
   V.doImportProblems = async function () {
     if (V._pimporting) return;
     const input = document.getElementById('pimpFile');
     const file = input && input.files && input.files[0];
-    if (!file) return A.toast('请先选择表格文件', 'err');
-    if (file.size > 16 * 1024 * 1024) return A.toast('文件不能超过 16MB', 'err');
+    if (!file) return A.toast('请先选择题目文件', 'err');
+    const suffix = file.name.toLowerCase().split('.').pop();
+    const maxMB = { md: 1, zip: 32, rar: 32 }[suffix];
+    if (!maxMB) return A.toast('请选择 .md、.zip 或 .rar 文件', 'err');
+    if (file.size > maxMB * 1024 * 1024) return A.toast(`文件不能超过 ${maxMB} MB`, 'err');
     const fd = new FormData();
     fd.append('file', file);
+    const archive = document.getElementById('pimpArchive').files[0];
+    if (suffix === 'md' && archive) {
+      if (archive.size > 32 * 1024 * 1024) return A.toast('测试数据压缩包不能超过 32 MB', 'err');
+      fd.append('archive', archive);
+    }
     fd.append('on_duplicate', document.getElementById('pimpDup').value);
     const btn = document.getElementById('pimpBtn');
     V._pimporting = true;
     btn.disabled = true; btn.textContent = '导入中…';
     try {
       const r = await A.api('POST', '/api/admin/problems/import', fd);
-      V.importProblemsResult(r);
+      if (document.body.contains(btn)) V.importProblemsResult(r);
       A.toast(`导入完成：新增 ${r.created} 道题 / ${r.testcases} 个测试点`);
       await A.refreshMeta();
+      if (A.route === '/admin' && V.adminTab === 'problems') await V.adProblems();
     } catch (e) {
       A.toast(e.message, 'err');
     } finally {
@@ -1224,19 +1253,19 @@
       warn: '<span class="badge warn">提醒</span>' };
     box.innerHTML = `
       <div class="card" style="margin-top:18px">
-        <div class="card-head"><h3>导入结果</h3><span class="small muted right">共读取 ${r.total} 行</span></div>
+        <div class="card-head"><h3>导入结果</h3><span class="small muted right">共读取 ${r.total} 份题面</span></div>
         <div class="card-body" style="padding:16px 18px">
           <div class="flex" style="gap:26px;flex-wrap:wrap">
             <div class="stat"><b style="color:#15803d">${r.created}</b><span>新增题目</span></div>
             <div class="stat"><b style="color:#b45309">${r.skipped}</b><span>跳过</span></div>
             <div class="stat"><b style="color:#0369a1">${r.testcases}</b><span>测试点</span></div>
-            <div class="stat"><b>${r.issue_count}</b><span>问题行</span></div>
+            <div class="stat"><b>${r.issue_count}</b><span>需查看</span></div>
           </div>
           ${(r.no_case || []).length ? `<p class="small" style="margin:12px 0 0;padding:9px 12px;background:#fffbeb;border-radius:8px">
             ⚠️ 这些题目还没有测试数据，学生提交会无法评测：<b>${r.no_case.map(A.esc).join('、')}</b></p>` : ''}
         </div>
         ${issues.length ? `<div class="table-wrap" style="border-top:1px solid var(--border)">
-          <table class="tbl"><thead><tr><th style="width:70px">行号</th><th style="width:200px">题目</th>
+          <table class="tbl"><thead><tr><th style="width:70px">序号</th><th style="width:200px">题目</th>
             <th style="width:80px">类型</th><th>说明</th></tr></thead>
             <tbody>${issues.map((i) => `<tr><td class="num small">${i.row}</td>
               <td class="small">${A.esc(i.title || '—')}</td>
@@ -1393,9 +1422,9 @@
     A.toast('已删除'); V.adContests();
   };
 
-  function toLocalInput(s) {
+  function toLocalInput(s, length = 16) {
     if (!s) return '';
-    return String(s).replace(' ', 'T').slice(0, 16);
+    return String(s).replace(' ', 'T').slice(0, length);
   }
 
   V.adminNewContest = function () {
@@ -1408,8 +1437,8 @@
 
   V.adminEditContest = async function (id) {
     const c = await A.get('/api/admin/contests/' + id);
-    V.cf = { id: c.id, title: c.title, description: c.description, start_at: toLocalInput(c.start_at),
-      end_at: toLocalInput(c.end_at), kind: c.kind, password: c.password, visible: !!c.visible,
+    V.cf = { id: c.id, title: c.title, description: c.description, start_at: toLocalInput(c.start_at, 19),
+      end_at: toLocalInput(c.end_at, 19), kind: c.kind, password: c.password, visible: !!c.visible,
       problem_ids: c.problem_ids || [] };
     V.openContestForm();
   };
@@ -1439,9 +1468,9 @@
         </div>
         <div class="form-grid">
           <div class="field"><label class="label">开始时间 <span class="req">*</span></label>
-            <input class="input" type="datetime-local" value="${f.start_at}" onchange="V.cf.start_at=this.value"></div>
+            <input class="input" type="datetime-local" step="1" required value="${A.esc(f.start_at)}" onchange="V.cf.start_at=this.value"></div>
           <div class="field"><label class="label">结束时间 <span class="req">*</span></label>
-            <input class="input" type="datetime-local" value="${f.end_at}" onchange="V.cf.end_at=this.value"></div>
+            <input class="input" type="datetime-local" step="1" required value="${A.esc(f.end_at)}" onchange="V.cf.end_at=this.value"></div>
         </div>
         <div class="form-grid">
           <div class="field"><label class="label">比赛密码（选填）</label>
@@ -1475,6 +1504,10 @@
   V.saveContest = async function () {
     const f = V.cf;
     if (!f.title.trim()) return A.toast('请填写竞赛标题', 'err');
+    if (!f.start_at || !f.end_at) return A.toast('请填写开始时间和结束时间', 'err');
+    if (f.end_at.padEnd(19, ':00') <= f.start_at.padEnd(19, ':00')) {
+      return A.toast('结束时间必须晚于开始时间', 'err');
+    }
     try {
       if (f.id) await A.put('/api/admin/contests/' + f.id, f);
       else await A.post('/api/admin/contests', f);

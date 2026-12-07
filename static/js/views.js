@@ -539,8 +539,8 @@
         <div class="flex" style="gap:10px;flex-wrap:wrap">
           <select class="select" style="width:160px" onchange="V.sSet('status',this.value)">
             <option value="">全部状态</option>
-            ${Object.keys({ AC: 1, WA: 1, TLE: 1, RE: 1, CE: 1, PD: 1 }).map((k) =>
-              `<option value="${k}" ${st.status === k ? 'selected' : ''}>${({AC:'通过',WA:'答案错误',TLE:'超时',RE:'运行错误',CE:'语法错误',PD:'等待/评测中'})[k]}</option>`).join('')}
+            ${Object.entries({ AC: '通过', WA: '答案错误', TLE: '超时', MLE: '超出内存限制', RE: '运行错误', CE: '语法错误', PD: '等待/评测中' }).map(([k, label]) =>
+              `<option value="${k}" ${st.status === k ? 'selected' : ''}>${label}</option>`).join('')}
           </select>
           ${A.isAdmin() ? `<div class="search-box" style="flex:1;max-width:280px">${A.icon('search', 15)}
             <input class="input" placeholder="搜索用户…" value="${A.esc(st.keyword)}"
@@ -588,8 +588,8 @@
   V.submission = async function (id) {
     const s = await A.get('/api/submissions/' + id);
     A.setCrumb([{ t: '评测记录', href: '#/submissions' }, { t: '#' + s.id }]);
-    const cls = { AC: 'v-ac', WA: 'v-wa', TLE: 'v-tle', RE: 'v-re' }[s.status] || 'v-ce';
-    const big = { AC: '🎉', WA: '❌', TLE: '⏱️', RE: '💥', CE: '🧩', PD: '⌛', JD: '⌛', SE: '🛠️' }[s.status] || '❔';
+    const cls = { AC: 'v-ac', WA: 'v-wa', TLE: 'v-tle', MLE: 'v-tle', RE: 'v-re' }[s.status] || 'v-ce';
+    const big = { AC: '🎉', WA: '❌', TLE: '⏱️', MLE: '⚠️', RE: '💥', CE: '🧩', PD: '⌛', JD: '⌛', SE: '🛠️' }[s.status] || '❔';
     const label = (A.statusBadge(s.status).match(/>([^<]+)</) || [0, s.status])[1];
     const passed = (s.detail || []).filter((x) => x.status === 'AC').length;
 

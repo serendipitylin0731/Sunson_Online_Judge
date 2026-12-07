@@ -61,7 +61,7 @@
 
   const STATUS = {
     PD: ['等待评测', 'pd'], JD: ['评测中', 'jd'], AC: ['通过', 'ac'], WA: ['答案错误', 'wa'],
-    TLE: ['超出时间限制', 'tle'], RE: ['运行错误', 're'], CE: ['语法错误', 'ce'],
+    TLE: ['超出时间限制', 'tle'], MLE: ['超出内存限制', 'tle'], RE: ['运行错误', 're'], CE: ['语法错误', 'ce'],
     OLE: ['输出超限', 'tle'], SE: ['系统错误', 'ce'],
   };
   function statusBadge(st) {

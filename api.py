@@ -16,11 +16,14 @@ import sqlite3
 import datetime
 import threading
 import traceback
+from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 
 import db
 import judge
 import xlsx
 import plagiarism
+import problem_import
 
 ROUTES = []
 
@@ -52,6 +55,24 @@ class RawResponse:
 def need(cond, msg, code=400):
     if not cond:
         raise ApiError(msg, code)
+
+
+def pagination(query, max_size):
+    def positive_int(key, default):
+        value = query.get(key, default)
+        message = '%s 必须为正整数' % key
+        need(re.fullmatch(r'[0-9]+', value), message)
+        try:
+            number = int(value)
+        except ValueError:
+            raise ApiError(message) from None
+        need(number > 0, message)
+        return number
+
+    page = positive_int('page', '1')
+    size = min(max_size, positive_int('page_size', '20'))
+    need(page - 1 <= (2**63 - 1) // size, '页码超出范围')
+    return page, size
 
 
 def jl(text, default):
@@ -490,8 +511,7 @@ def api_change_password(req):
 @route('GET', r'/api/problems')
 def api_problems(req):
     q = req.query
-    page = max(1, int(q.get('page') or 1))
-    size = min(1000, max(1, int(q.get('page_size') or 20)))
+    page, size = pagination(q, 1000)
     where, params = [], []
     if not (req.user and req.user['role'] == 'admin'):
         where.append('p.visible=1 AND p.contest_only=0')
@@ -605,8 +625,7 @@ def api_submit(req):
 @route('GET', r'/api/submissions')
 def api_submissions(req):
     q = req.query
-    page = max(1, int(q.get('page') or 1))
-    size = min(100, max(1, int(q.get('page_size') or 20)))
+    page, size = pagination(q, 100)
     where, params = [], []
     if q.get('mine') == '1':
         need(req.user, '请先登录', 401)
@@ -1074,8 +1093,7 @@ def liked_set(conn, ids, uid):
 @route('GET', r'/api/posts')
 def api_posts(req):
     q = req.query
-    page = max(1, int(q.get('page') or 1))
-    size = min(60, max(1, int(q.get('page_size') or 20)))
+    page, size = pagination(q, 60)
     where, params = ['p.reply_to=0'], []
     pid_filter = 0
     if q.get('problem_id'):
@@ -1263,8 +1281,7 @@ def api_resource_download(req):
 @route('GET', r'/api/points/log')
 def api_points_log(req):
     q = req.query
-    page = max(1, int(q.get('page') or 1))
-    size = min(100, max(1, int(q.get('page_size') or 20)))
+    page, size = pagination(q, 100)
     uid = int(q['user_id']) if q.get('user_id') else (req.user['id'] if req.user else 0)
     need(uid, '请先登录', 401)
     with db.get_conn() as conn:
@@ -1422,8 +1439,12 @@ def _problem_payload(b):
     samples = []
     for s in (b.get('samples') or [])[:10]:
         samples.append({'input': str(s.get('input', '')), 'output': str(s.get('output', ''))})
+    raw_cases = b.get('testcases') or []
+    need(isinstance(raw_cases, list) and len(raw_cases) <= problem_import.MAX_TESTCASES,
+         '每题最多 %d 个测试点' % problem_import.MAX_TESTCASES)
     tcs = []
-    for t in (b.get('testcases') or [])[:60]:
+    for t in raw_cases:
+        need(isinstance(t, dict), '测试点格式不正确')
         tcs.append({'input': str(t.get('input', '')), 'output': str(t.get('output', ''))})
     return {
         'title': title, 'difficulty': diff, 'tags': json.dumps(tags, ensure_ascii=False),
@@ -1437,22 +1458,25 @@ def _problem_payload(b):
     }, tcs
 
 
+def _insert_problem(conn, d, tcs, user_id):
+    cur = conn.execute(
+        'INSERT INTO problems(title,difficulty,tags,description,input_desc,output_desc,samples,hint,'
+        'source,time_limit,memory_limit,visible,contest_only,created_by,created_at) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        (d['title'], d['difficulty'], d['tags'], d['description'], d['input_desc'],
+         d['output_desc'], d['samples'], d['hint'], d['source'], d['time_limit'],
+         d['memory_limit'], d['visible'], d['contest_only'], user_id, db.now_str()))
+    pid = cur.lastrowid
+    conn.executemany('INSERT INTO testcases(problem_id,input,output,ordinal) VALUES(?,?,?,?)',
+                     ((pid, t['input'], t['output'], i) for i, t in enumerate(tcs)))
+    return pid
+
+
 @route('POST', r'/api/admin/problems', auth='admin')
 def api_admin_problem_create(req):
     d, tcs = _problem_payload(req.body)
     with db.get_conn() as conn:
-        cur = conn.execute(
-            'INSERT INTO problems(title,difficulty,tags,description,input_desc,output_desc,samples,hint,'
-            'source,time_limit,memory_limit,visible,contest_only,created_by,created_at) '
-            'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            (d['title'], d['difficulty'], d['tags'], d['description'], d['input_desc'],
-             d['output_desc'], d['samples'], d['hint'], d['source'], d['time_limit'],
-             d['memory_limit'], d['visible'], d['contest_only'], req.user['id'], db.now_str()))
-        pid = cur.lastrowid
-        for i, t in enumerate(tcs):
-            conn.execute('INSERT INTO testcases(problem_id,input,output,ordinal) VALUES(?,?,?,?)',
-                         (pid, t['input'], t['output'], i))
-        return {'id': pid}
+        return {'id': _insert_problem(conn, d, tcs, req.user['id'])}
 
 
 @route('PUT', r'/api/admin/problems/(\d+)', auth='admin')
@@ -1673,13 +1697,6 @@ def _cell(row, idx):
     return str(row[idx]).replace('\u200b', '').replace('\ufeff', '').strip()
 
 
-def _raw_cell(row, idx):
-    """测试数据用：保留换行和行尾空格，只清掉不可见占位符。"""
-    if idx is None or idx >= len(row):
-        return ''
-    return str(row[idx]).replace('\u200b', '').replace('\ufeff', '')
-
-
 def _template_xlsx():
     guide = [
         ['列名', '填写规则'],
@@ -1835,277 +1852,138 @@ def api_admin_users_import(req):
 
 
 # =====================================================================
-# 题目批量导入（Excel 多工作表）
+# Markdown 题目导入
 # =====================================================================
 PROBLEM_IMPORT_MAX = 300
-PROBLEM_MAIN_COLS = ('序号', '标题', '难度', '标签', '时间限制(ms)', '内存限制(MB)', '来源',
-                     '题面', '输入格式', '输出格式', '提示', '样例输入', '样例输出', '公开')
-PROBLEM_CASE_COLS = ('序号', '输入', '输出')
-
-_PROBLEM_HEADER_ALIASES = {
-    'no': ('序号', '编号', '题号', 'no', 'index', 'id'),
-    'title': ('标题', '题目', '题目名称', '名称', 'title', 'name'),
-    'difficulty': ('难度', '难度等级', 'difficulty', 'level'),
-    'tags': ('标签', '知识点', '算法标签', 'tags', 'tag'),
-    'time_limit': ('时间限制ms', '时间限制', '时限', 'time_limit', 'timelimit'),
-    'memory_limit': ('内存限制mb', '内存限制', '内存', 'memory_limit', 'memory'),
-    'source': ('来源', '出处', 'source'),
-    'description': ('题面', '题目描述', '描述', '正文', 'description', 'content'),
-    'input_desc': ('输入格式', '输入描述', '输入说明', 'input', 'input_desc'),
-    'output_desc': ('输出格式', '输出描述', '输出说明', 'output', 'output_desc'),
-    'hint': ('提示', '说明', 'hint', 'note'),
-    'sample_in': ('样例输入', '样例1输入', '样例一输入', 'sample_input', 'samplein'),
-    'sample_out': ('样例输出', '样例1输出', '样例一输出', 'sample_output', 'sampleout'),
-    'visible': ('公开', '可见', '是否公开', 'visible'),
-}
-
-_CASE_HEADER_ALIASES = {
-    'no': ('序号', '编号', '题号', 'no', 'index', 'id'),
-    'title': ('标题', '题目', '题目名称', 'title', 'name'),
-    'input': ('输入', '输入数据', '测试输入', 'input', 'stdin'),
-    'output': ('输出', '输出数据', '期望输出', '标准输出', 'answer', 'output', 'stdout'),
-}
-
-_PROBLEM_LOOKUP = {}
-for _f, _al in _PROBLEM_HEADER_ALIASES.items():
-    for _a in _al:
-        _PROBLEM_LOOKUP[_norm_key(_a)] = _f
-_CASE_LOOKUP = {}
-for _f, _al in _CASE_HEADER_ALIASES.items():
-    for _a in _al:
-        _CASE_LOOKUP[_norm_key(_a)] = _f
-
-
-def _map_header_by(row, lookup):
-    mapping = {}
-    for idx, cell in enumerate(row):
-        field = lookup.get(_norm_key(cell))
-        if field and field not in mapping:
-            mapping[field] = idx
-    return mapping
-
-
-def _truthy(text, default=True):
-    t = (text or '').strip().lower()
-    if not t:
-        return default
-    return t in ('1', '是', '公开', 'true', 'yes', 'y', 'ok', '√', '可见')
-
-
-def _problem_template_xlsx():
-    main_rows = [list(PROBLEM_MAIN_COLS),
-                 [1, '两数之和', '入门', '模拟/数学', 1000, 256, '课堂练习',
-                  '输入两个整数 $a$ 和 $b$，输出它们的和。', '一行两个整数，用空格隔开。', '一个整数。',
-                  '直接 print 结果即可。', '1 2', '3', '是'],
-                 [2, '三个数的最大值', '普及-', '枚举/数学', 1000, 256, '课堂练习',
-                  '输入三个整数，输出其中最大的一个。', '一行三个整数。', '一个整数。', '', '3 9 2', '9', '是']]
-    case_rows = [list(PROBLEM_CASE_COLS),
-                 [1, '1 2', '3'], [1, '10 20', '30'], [1, '-5 8', '3'],
-                 [2, '3 9 2', '9'], [2, '-1 -7 -3', '-1']]
-    guide = [
-        ['工作表', '怎么填'],
-        ['题目列表', '一行一道题。「序号」用来和「测试数据」表对应，可以自己编号（1、2、3…）'],
-        ['', '标题必填；难度必须是：入门 / 普及- / 普及/提高- / 普及+/提高 / 提高+/省选- / 省选/NOI- / NOI/NOI+'],
-        ['', '标签用顿号、逗号或斜杠分隔，例如：模拟/字符串/排序；最多 8 个'],
-        ['', '时间限制填毫秒（1000 表示 1 秒），内存限制填 MB；留空按 1000ms / 256MB'],
-        ['', '题面、输入格式、输出格式、提示都支持 Markdown 和 $公式$'],
-        ['', '样例只填一组即可（样例输入 / 样例输出），学生看到的就是这一组'],
-        ['', '公开填「是」或「否」；填否的题目不会出现在题库里'],
-        ['测试数据', '一行一个测试点。「序号」填题目列表里的序号，同一个序号可以有多行'],
-        ['', '输入/输出会原样作为判题数据，注意保留换行；比较时会忽略行尾空格和末尾空行'],
-        ['', '一道题建议 5~10 个测试点；没有测试点的题目学生无法评测'],
-        ['注意事项', '不要改动两个工作表的表头文字，也不要删除「题目列表」第 1 行'],
-        ['', '单次最多导入 %d 道题、2000 行测试数据；有问题行会在导入结果里按行号列出' % PROBLEM_IMPORT_MAX],
-        ['', 'CSV 只能导入题目信息（第一张表），测试数据请用 .xlsx'],
-    ]
-    return xlsx.build_xlsx([
-        {'name': '题目列表', 'rows': main_rows,
-         'widths': [7, 22, 12, 18, 14, 14, 12, 46, 26, 22, 24, 18, 18, 8]},
-        {'name': '测试数据', 'rows': case_rows, 'widths': [8, 40, 40]},
-        {'name': '填写说明', 'rows': guide, 'widths': [16, 100],
-         'note_rows': list(range(2, len(guide) + 1))},
-    ])
 
 
 @route('GET', r'/api/admin/problems/template', auth='admin')
-def api_admin_problem_template(req):
-    return RawResponse(_problem_template_xlsx(),
-                       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', {
-                           'Content-Disposition': 'attachment; filename="problems_template.xlsx"'})
+@route('GET', r'/api/admin/problems/template\.md', auth='admin')
+def api_admin_problem_markdown_template(req):
+    template = Path(db.BASE_DIR) / 'templates' / '题目标题.md'
+    return RawResponse(template.read_bytes(), 'text/markdown; charset=utf-8', {
+        'Content-Disposition': "attachment; filename=problem_template.md; filename*=UTF-8''" + quote(template.name),
+    })
+
+
+@route('POST', r'/api/admin/problems/testcases/preview', auth='admin')
+def api_admin_testcases_preview(req):
+    file = req.files.get('file')
+    need(file, '请选择测试数据压缩包')
+    try:
+        cases, _ = problem_import.archive_testcases(
+            file['content'], PurePosixPath(file['filename']).suffix.lower())
+    except problem_import.ImportProblem as exc:
+        raise ApiError(str(exc)) from None
+    return {'testcases': cases}
+
+
+def _markdown_import(req, file, suffix):
+    prepared, issues = [], []
+    remaining_bytes = problem_import.MAX_TEST_BYTES
+
+    def stage(index, name, markup, case_upload=None):
+        nonlocal remaining_bytes
+        data = problem_import.markdown_problem(markup, name)
+        if case_upload is not None:
+            content, extension = case_upload
+            data['testcases'], used = problem_import.archive_testcases(content, extension, remaining_bytes)
+            remaining_bytes -= used
+        metadata, cases = _problem_payload(data)
+        prepared.append((index, metadata, cases))
+
+    try:
+        if suffix == '.md':
+            archive = req.files.get('archive')
+            case_upload = ((archive['content'], PurePosixPath(archive['filename']).suffix.lower())
+                           if archive else None)
+            stage(1, file['filename'], file['content'], case_upload)
+            total = 1
+        else:
+            wanted = {'.md', *problem_import.ARCHIVE_SUFFIXES}
+            with problem_import.archive_files(file['content'], suffix, wanted) as (archive, files):
+                markdowns = sorted(name for name in files if name.endswith('.md'))
+                total = len(markdowns)
+                need(1 <= total <= PROBLEM_IMPORT_MAX, '压缩包须包含 1–%d 道 Markdown 题目' % PROBLEM_IMPORT_MAX)
+                need(sum(entry.file_size for entry in files.values()) <= problem_import.MAX_TEST_BYTES,
+                     '题面和配套压缩包解压后合计不能超过 64 MB')
+                matched = set()
+                for i, name in enumerate(markdowns, 1):
+                    entry = files[name]
+                    companions = [name[:-3] + ext for ext in problem_import.ARCHIVE_SUFFIXES
+                                  if name[:-3] + ext in files]
+                    matched.update(companions)
+                    try:
+                        if len(companions) > 1:
+                            raise problem_import.ImportProblem('同名 ZIP 和 RAR 同时存在，请只保留一个')
+                        case_upload = None
+                        if companions:
+                            pair = companions[0]
+                            case_upload = (problem_import.read_entry(archive, files[pair],
+                                                                    problem_import.MAX_ARCHIVE_BYTES),
+                                           PurePosixPath(pair).suffix)
+                        markup = problem_import.read_entry(archive, entry, problem_import.MAX_MARKDOWN_BYTES)
+                        stage(i, entry.filename, markup, case_upload)
+                    except (problem_import.ImportProblem, ApiError) as exc:
+                        issues.append({'row': i, 'title': entry.filename, 'kind': 'error', 'reason': str(exc)})
+                for name in sorted(set(files) - set(markdowns) - matched):
+                    issues.append({'row': '—', 'title': files[name].filename, 'kind': 'warn',
+                                   'reason': '同目录下没有同名的 Markdown 题面，测试包已跳过'})
+    except problem_import.ImportProblem as exc:
+        raise ApiError(str(exc)) from None
+
+    created = skipped = testcase_count = 0
+    no_case = []
+    allow_duplicate = req.body.get('on_duplicate') == 'create'
+    with db.get_conn() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        for index, metadata, cases in prepared:
+            title = metadata['title']
+            if not allow_duplicate and conn.execute('SELECT id FROM problems WHERE title=?', (title,)).fetchone():
+                skipped += 1
+                issues.append({'row': index, 'title': title, 'kind': 'skip', 'reason': '已有同名题目'})
+                continue
+            _insert_problem(conn, metadata, cases, req.user['id'])
+            testcase_count += len(cases)
+            created += 1
+            if not cases:
+                no_case.append(title)
+    return {'created': created, 'skipped': skipped, 'testcases': testcase_count, 'total': total,
+            'issues': issues[:300], 'issue_count': len(issues), 'no_case': no_case}
 
 
 @route('POST', r'/api/admin/problems/import', auth='admin')
 def api_admin_problems_import(req):
-    f = (req.files or {}).get('file')
-    need(f is not None, '请选择要导入的表格文件')
-    data = f.get('content') or b''
-    need(data, '文件是空的')
-    need(len(data) <= 16 * 1024 * 1024, '文件不能超过 16MB')
-    try:
-        sheets = xlsx.read_sheets(data)
-    except Exception:
-        traceback.print_exc()
-        raise ApiError('无法解析这个文件，请使用「下载模板」得到的 .xlsx 或 .csv')
-    need(sheets, '表格里没有读到内容')
-
-    def find_sheet(keywords):
-        for sh in sheets:
-            name = sh['name'] or ''
-            if any(k in name for k in keywords):
-                return sh
-        return None
-
-    main = find_sheet(['题目', '题面', 'problem']) or sheets[0]
-    case_sheet = find_sheet(['测试', '数据', 'case', 'test'])
-    if case_sheet is main:
-        case_sheet = sheets[1] if len(sheets) > 1 else None
-
-    rows = main['rows']
-    header, first = None, 0
-    for i, row in enumerate(rows[:10]):
-        m = _map_header_by(row, _PROBLEM_LOOKUP)
-        if 'title' in m:
-            header, first = m, i + 1
-            break
-    need(header is not None, '没有找到「标题」列：请用「下载模板」得到的表格，并保留表头')
-    body = rows[first:]
-    need(len(body) <= PROBLEM_IMPORT_MAX,
-         '单次最多导入 %d 道题，请拆分文件后分批导入' % PROBLEM_IMPORT_MAX)
-
-    on_dup = 'create' if req.body.get('on_duplicate') == 'create' else 'skip'
-    created = skipped = 0
-    issues = []
-    pid_by_no, pid_by_title = {}, {}
-    created_pids = set()
-    warned_case_pids = set()
-    with db.get_conn() as conn:
-        for offset, row in enumerate(body):
-            line = first + offset + 1
-            title = _cell(row, header.get('title'))[:80]
-            if not title:
-                if any(_cell(row, i) for i in header.values()):
-                    issues.append({'row': line, 'title': '', 'kind': 'error', 'reason': '标题为空'})
-                continue
-            if len(title) < 1:
-                issues.append({'row': line, 'title': title, 'kind': 'error', 'reason': '标题为空'})
-                continue
-
-            diff = _cell(row, header.get('difficulty')) or '入门'
-            if diff not in db.DIFFICULTIES:
-                issues.append({'row': line, 'title': title, 'kind': 'warn',
-                               'reason': '难度「%s」不认识，已按「入门」处理' % diff})
-                diff = '入门'
-            raw_tags = _cell(row, header.get('tags'))
-            tags = [t for t in re.split(r'[,，、;；/\s]+', raw_tags) if t][:8]
-            try:
-                tlimit = int(float(_cell(row, header.get('time_limit')) or 1000))
-            except ValueError:
-                tlimit = 1000
-            try:
-                mlimit = int(float(_cell(row, header.get('memory_limit')) or 256))
-            except ValueError:
-                mlimit = 256
-            tlimit = max(100, min(20000, tlimit))
-            mlimit = max(16, min(1024, mlimit))
-            sample_in = _cell(row, header.get('sample_in'))
-            sample_out = _cell(row, header.get('sample_out'))
-            samples = [{'input': sample_in, 'output': sample_out}] if (sample_in or sample_out) else []
-            visible = 1 if _truthy(_cell(row, header.get('visible')), True) else 0
-
-            exist = db.one(conn.execute('SELECT id FROM problems WHERE title=?', (title,)))
-            if exist and on_dup == 'skip':
-                skipped += 1
-                issues.append({'row': line, 'title': title, 'kind': 'skip',
-                               'reason': '已有同名题目，已跳过（可选择「仍然新建」）'})
-                pid_by_no[_cell(row, header.get('no')) or str(offset + 1)] = exist['id']
-                pid_by_title[title] = exist['id']
-                continue
-
-            cur = conn.execute(
-                'INSERT INTO problems(title,difficulty,tags,description,input_desc,output_desc,samples,'
-                'hint,source,time_limit,memory_limit,visible,contest_only,created_by,created_at) '
-                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)',
-                (title, diff, json.dumps(tags, ensure_ascii=False),
-                 _cell(row, header.get('description')), _cell(row, header.get('input_desc')),
-                 _cell(row, header.get('output_desc')), json.dumps(samples, ensure_ascii=False),
-                 _cell(row, header.get('hint')), _cell(row, header.get('source'))[:40],
-                 tlimit, mlimit, visible, req.user['id'], db.now_str()))
-            pid = cur.lastrowid
-            created += 1
-            created_pids.add(pid)
-            pid_by_no[_cell(row, header.get('no')) or str(offset + 1)] = pid
-            pid_by_title[title] = pid
-
-        case_count = 0
-        if case_sheet and case_sheet['rows']:
-            crows = case_sheet['rows']
-            chead, cfirst = None, 0
-            for i, row in enumerate(crows[:10]):
-                m = _map_header_by(row, _CASE_LOOKUP)
-                if 'input' in m or 'output' in m:
-                    chead, cfirst = m, i + 1
-                    break
-            if chead is None:
-                issues.append({'row': 1, 'title': '', 'kind': 'warn',
-                               'reason': '「%s」工作表没有识别到输入/输出列，测试数据未导入' % case_sheet['name']})
-            else:
-                ordin = {}
-                for offset, row in enumerate(crows[cfirst:cfirst + 2000]):
-                    line = cfirst + offset + 1
-                    ref = _cell(row, chead.get('no'))
-                    tname = _cell(row, chead.get('title'))
-                    pid = pid_by_no.get(ref) or pid_by_title.get(tname)
-                    if not pid and not ref and not tname and len(pid_by_no) == 1:
-                        pid = list(pid_by_no.values())[0]
-                    if not pid:
-                        if any(_cell(row, i) for i in chead.values()):
-                            issues.append({'row': line, 'title': ref or tname, 'kind': 'error',
-                                           'reason': '测试数据找不到对应题目（序号或标题对不上）'})
-                        continue
-                    if pid not in created_pids:
-                        # 题目被跳过/已存在：测试数据不再追加，避免重复污染原题数据
-                        if pid not in warned_case_pids:
-                            warned_case_pids.add(pid)
-                            issues.append({'row': line, 'title': ref or tname, 'kind': 'skip',
-                                           'reason': '题目已存在被跳过，该题测试数据未导入'})
-                        continue
-                    tin = _raw_cell(row, chead.get('input'))
-                    tout = _raw_cell(row, chead.get('output'))
-                    if not tin and not tout:
-                        continue
-                    idx = ordin.get(pid, 0)
-                    ordin[pid] = idx + 1
-                    conn.execute('INSERT INTO testcases(problem_id,input,output,ordinal) VALUES(?,?,?,?)',
-                                 (pid, tin, tout, idx))
-                    case_count += 1
-
-        if not created and not skipped:
-            raise ApiError('没有读到有效的题目行：请保留表头，并至少填写一行的「标题」')
-
-        new_ids = sorted(created_pids)
-        no_case = []
-        if new_ids:
-            for r in conn.execute(
-                    'SELECT id,title FROM problems WHERE id IN (%s) AND NOT EXISTS '
-                    '(SELECT 1 FROM testcases t WHERE t.problem_id=problems.id)'
-                    % ','.join('?' * len(new_ids)), new_ids):
-                no_case.append(r['title'])
-        return {'created': created, 'skipped': skipped, 'testcases': case_count,
-                'total': len(body), 'issues': issues[:300], 'issue_count': len(issues),
-                'no_case': no_case}
+    file = req.files.get('file')
+    need(file, '请选择 Markdown 题面或 ZIP/RAR 压缩包')
+    suffix = PurePosixPath(file['filename']).suffix.lower()
+    need(suffix == '.md' or suffix in problem_import.ARCHIVE_SUFFIXES,
+         '题目导入支持 .md、.zip 和 .rar 文件')
+    return _markdown_import(req, file, suffix)
 
 
 # ---------- 竞赛
+def _contest_datetime(value, label):
+    need(isinstance(value, str) and value.strip(), '请填写%s' % label)
+    value = value.strip()
+    message = '%s必须是有效的日期和时间' % label
+    need(re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?', value),
+         message)
+    value = value.replace('T', ' ')
+    if len(value) == 16:
+        value += ':00'
+    try:
+        datetime.datetime.strptime(value, '%Y-%m-%d %H:%M:%S')
+    except ValueError:
+        raise ApiError(message) from None
+    return value
+
+
 def _contest_payload(b):
     title = (b.get('title') or '').strip()
     need(1 <= len(title) <= 60, '竞赛标题长度需为 1-60 字')
-    start = (b.get('start_at') or '').replace('T', ' ')
-    end = (b.get('end_at') or '').replace('T', ' ')
-    if len(start) == 16:
-        start += ':00'
-    if len(end) == 16:
-        end += ':00'
-    need(len(start) == 19 and len(end) == 19, '时间格式不正确')
+    start = _contest_datetime(b.get('start_at'), '开始时间')
+    end = _contest_datetime(b.get('end_at'), '结束时间')
     need(start < end, '结束时间必须晚于开始时间')
     return {'title': title, 'description': b.get('description') or '',
             'start_at': start, 'end_at': end,

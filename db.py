@@ -34,6 +34,7 @@ STATUS_TEXT = {
     'AC': '通过',
     'WA': '答案错误',
     'TLE': '超出时间限制',
+    'MLE': '超出内存限制',
     'RE': '运行错误',
     'CE': '语法错误',
     'OLE': '输出超限',
@@ -366,6 +367,29 @@ MIGRATIONS = [
     ('assignments', 'class_ids', "ALTER TABLE assignments ADD COLUMN class_ids TEXT NOT NULL DEFAULT '[]'"),
 ]
 
+DEMO_IOI_TITLE = '周末提高赛：筛法与递推'
+
+
+def ensure_contest_times(conn):
+    # 只修复旧种子数据中仍保有原始时间的演示赛。
+    conn.execute(
+        "UPDATE contests SET end_at = datetime(start_at, '+2 hours') "
+        "WHERE title = ? AND kind = 'ioi' AND start_at = datetime(created_at, '+2 days') "
+        "AND end_at = datetime(created_at, '+26 hours') AND end_at < start_at",
+        (DEMO_IOI_TITLE,))
+    for name, operation in (('insert', 'INSERT'), ('update', 'UPDATE OF start_at, end_at')):
+        conn.execute(f"""
+            CREATE TRIGGER IF NOT EXISTS contests_time_{name}
+            BEFORE {operation} ON contests
+            WHEN NEW.start_at IS NOT datetime(NEW.start_at, '+0 seconds')
+              OR NEW.end_at IS NOT datetime(NEW.end_at, '+0 seconds')
+              OR NEW.start_at < '0001-01-01 00:00:00'
+              OR NEW.start_at >= NEW.end_at
+            BEGIN
+                SELECT RAISE(ABORT, '竞赛时间无效或结束时间不晚于开始时间');
+            END
+        """)
+
 
 def migrate(conn):
     for table, column, sql in MIGRATIONS:
@@ -375,6 +399,7 @@ def migrate(conn):
             continue
         if column not in cols:
             conn.execute(sql)
+    ensure_contest_times(conn)
 
 
 def backup_db(keep=7, min_interval_hours=24):
@@ -652,8 +677,8 @@ def seed():
         cur = conn.execute(
             'INSERT INTO contests(title, description, start_at, end_at, kind, password, visible, created_at) '
             'VALUES(?,?,?,?,?,?,?,?)',
-            ('周末提高赛：筛法与递推', 'IOI 赛制，按测试点得分，赛后 30 分钟开放题解。',
-             now_str(now + 3600 * 24 * 2), now_str(now + 3600 * 26), 'ioi', 'spark', 1, now_str()))
+            (DEMO_IOI_TITLE, 'IOI 赛制，按测试点得分，赛后 30 分钟开放题解。',
+             now_str(now + 3600 * 48), now_str(now + 3600 * 50), 'ioi', 'spark', 1, now_str()))
         cid2 = cur.lastrowid
         for alias, pid in zip(['A', 'B', 'C'], [3, 4, 5]):
             conn.execute('INSERT INTO contest_problems(contest_id, problem_id, alias) VALUES(?,?,?)',
