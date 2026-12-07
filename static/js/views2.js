@@ -170,7 +170,7 @@
 
     view().innerHTML = `
       <div class="page-head"><div><h1>积分与排行</h1>
-        <p>通过题目、完成作业、参加竞赛都能获得积分，积分可在商城兑换奖品</p></div></div>
+        <p>首次通过题目、按时完成作业和在竞赛中获得 AC 都能获得积分，积分可在商城兑换奖品</p></div></div>
 
       <div class="grid points-summary">
         <div class="card" style="background:var(--gold-bg);border-color:var(--amber-line)">
@@ -2059,7 +2059,7 @@
     const now = new Date();
     const fmt = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     V.af = { id: null, title: '', description: '', start_at: fmt(now),
-      end_at: fmt(new Date(now.getTime() + 7 * 86400000)), reward: 15, visible: true,
+      end_at: fmt(new Date(now.getTime() + 7 * 86400000)), visible: true,
       problem_ids: [], class_ids: [] };
     V.openAssignmentForm();
   };
@@ -2078,6 +2078,7 @@
     try { options = await A.get('/api/admin/activity-options'); }
     catch (e) { return A.toast(e.message, 'err'); }
     if (V.af !== f) return;
+    if (!f.id) f.reward = options.assignment_default_points;
     A.modal({
       title: f.id ? '编辑作业' : '布置作业',
       size: 'lg',
@@ -2085,8 +2086,8 @@
         <div class="form-grid">
           <div class="field"><label class="label">标题 <span class="req">*</span></label>
             <input class="input" id="aTitle" value="${A.esc(f.title)}" oninput="V.af.title=this.value"></div>
-          <div class="field"><label class="label">完成奖励（积分）</label>
-            <input class="input" type="number" value="${f.reward}" oninput="V.af.reward=+this.value"></div>
+          <div class="field"><label class="label" for="aReward">完成奖励（积分）</label>
+            <input class="input" id="aReward" type="number" min="0" max="500" step="1" required value="${A.esc(f.reward)}"></div>
         </div>
         <div class="form-grid">
           <div class="field"><label class="label">开始时间</label>
@@ -2110,6 +2111,9 @@
     const f = V.af;
     if (!f.title.trim()) return A.toast('请填写作业标题', 'err');
     if (!f.problem_ids.length) return A.toast('请至少选择一道题', 'err');
+    const reward = document.getElementById('aReward');
+    if (!reward.reportValidity()) return;
+    f.reward = reward.valueAsNumber;
     try {
       if (f.id) await A.put('/api/admin/assignments/' + f.id, f);
       else await A.post('/api/admin/assignments', f);
@@ -2297,6 +2301,12 @@
         .map((x) => ({ kind: 'ip', key: x.ip, fails: x.fails, last: x.last }))
     );
     const cols = A.meta.difficulties;
+    const pointRow = (id, label, points, max = Number.MAX_SAFE_INTEGER) => `
+      <label class="kv" style="align-items:center">
+        <span>${label}</span>
+        <input class="input input-sm" id="${id}" style="width:90px" type="number"
+          min="0" max="${max}" step="1" required value="${A.esc(points)}">
+      </label>`;
     const box = document.getElementById('adBody');
     box.innerHTML = `
       <div class="grid grid-2">
@@ -2319,12 +2329,12 @@
 
         <div class="card"><div class="card-head"><h3>积分与评测</h3></div>
           <div class="card-body">
-            <div class="hint" style="margin-bottom:10px">首次通过某难度题目时发放的积分：</div>
-            ${cols.map((d, i) => `<div class="kv" style="align-items:center">
-              <span>${A.diffBadge(d)}</span>
-              <input class="input input-sm" style="width:90px" type="number"
-                id="dp${i}" value="${(s.difficulty_points || {})[d] || 0}">
-            </div>`).join('')}
+            <div class="hint" style="margin-bottom:10px">按难度设置题目首通过积分</div>
+            ${cols.map((d, i) => pointRow('dp' + i, A.diffBadge(d), s.difficulty_points?.[d] ?? 0)).join('')}
+            ${pointRow('contestAcPoints', '竞赛通过奖励', full.contest_ac_points)}
+            <p class="hint">在竞赛中通过题目后，每人每场最多领取一次。</p>
+            ${pointRow('assignmentDefaultPoints', '作业默认完成奖励', full.assignment_default_points, 500)}
+            <p class="hint">布置新作业时自动填入，可为每份作业单独调整。奖励填 0 表示停发。</p>
             <div class="divider"></div>
             <div class="hint">评测进程数（同时评测的提交数，1–8）：</div>
             <input class="input" type="number" id="stWorkers" value="${A.esc(full.judge_workers || '2')}" style="width:120px;margin-top:6px">
@@ -2438,11 +2448,16 @@
 
   V.savePointRules = async function () {
     const cols = A.meta.difficulties;
-    const dp = {};
-    cols.forEach((d, i) => { dp[d] = parseInt(document.getElementById('dp' + i).value, 10) || 0; });
+    const difficultyInputs = cols.map((_, i) => document.getElementById('dp' + i));
+    const contest = document.getElementById('contestAcPoints');
+    const assignment = document.getElementById('assignmentDefaultPoints');
+    if ([...difficultyInputs, contest, assignment].some((input) => !input.reportValidity())) return;
+    const dp = Object.fromEntries(cols.map((d, i) => [d, difficultyInputs[i].valueAsNumber]));
     try {
       await A.put('/api/admin/settings', {
         difficulty_points: JSON.stringify(dp),
+        contest_ac_points: contest.valueAsNumber,
+        assignment_default_points: assignment.valueAsNumber,
         judge_workers: document.getElementById('stWorkers').value || '2',
         judge_python: (document.getElementById('stJudgePy') || {}).value || '',
         plagiarism_threshold: (document.getElementById('stPlag') || {}).value || '0.80',

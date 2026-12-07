@@ -379,6 +379,8 @@ DEFAULT_SETTINGS = {
     'registration_open': '1',
     'auto_approve': '0',
     'difficulty_points': json.dumps(DIFF_POINTS, ensure_ascii=False),
+    'contest_ac_points': '5',
+    'assignment_default_points': '15',
     'judge_workers': '2',
     'judge_python': '',
     'plagiarism_threshold': '0.80',
@@ -599,6 +601,10 @@ def all_settings(conn):
 
 
 # ---------------------------------------------------------------- 积分
+def reward_setting(conn, key):
+    return int(get_setting(conn, key, DEFAULT_SETTINGS[key]))
+
+
 LEVELS = [(0, 'Lv.0 新生'), (60, 'Lv.1 学徒'), (150, 'Lv.2 熟手'), (300, 'Lv.3 能手'),
           (600, 'Lv.4 高手'), (1000, 'Lv.5 大神'), (2000, 'Lv.6 传奇')]
 

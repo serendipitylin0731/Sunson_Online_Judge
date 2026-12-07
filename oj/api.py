@@ -256,8 +256,9 @@ def award_for_submission(conn, s):
             db.award_points_once(conn, uid, 'problem', pid, int(gain),
                                  '首次通过：%s' % (p['title'] if p else pid))
     else:
-        db.award_points_once(conn, uid, 'contest', s['contest_id'], 5,
-                             '参加竞赛获得积分')
+        points = db.reward_setting(conn, 'contest_ac_points')
+        db.award_points_once(conn, uid, 'contest', s['contest_id'], points,
+                             '竞赛通过奖励')
 
     aid = s.get('assignment_id')
     if aid and not s.get('contest_id'):
@@ -1391,6 +1392,17 @@ def api_resource_download(req):
 # =====================================================================
 # 积分
 # =====================================================================
+def _point_amount(value, label, *, maximum=2**53 - 1):
+    message = f'{label}须为 0 到 {maximum} 之间的整数'
+    if isinstance(value, str) and re.fullmatch(r'[0-9]+', value.strip()):
+        try:
+            value = int(value)
+        except ValueError:
+            raise ApiError(message) from None
+    need(type(value) is int and 0 <= value <= maximum, message)
+    return value
+
+
 @route('GET', r'/api/points/log', auth='user')
 def api_points_log(req):
     q = req.query
@@ -2087,7 +2099,8 @@ def api_admin_activity_options(req):
             for cid in {int(x) for x in jl(a['class_ids'], []) if str(x).isdigit()} & valid_classes:
                 class_uses.append((cid, a['used_at']))
         return {'problems': problems, 'classes': classes, 'recent_problems': _recent_ids(problem_uses),
-                'recent_classes': _recent_ids(class_uses)}
+                'recent_classes': _recent_ids(class_uses),
+                'assignment_default_points': db.reward_setting(conn, 'assignment_default_points')}
 
 
 def _ordered_problem_ids(conn, values, limit):
@@ -2195,7 +2208,7 @@ def api_admin_contest_get(req):
 
 
 # ---------- 作业
-def _assign_payload(b):
+def _assign_payload(b, default_reward):
     title = (b.get('title') or '').strip()
     need(1 <= len(title) <= 60, '作业标题长度需为 1-60 字')
     start = (b.get('start_at') or '').replace('T', ' ')
@@ -2214,15 +2227,15 @@ def _assign_payload(b):
             continue
     return {'title': title, 'description': b.get('description') or '',
             'start_at': start, 'end_at': end,
-            'reward': max(0, min(500, int(b.get('reward') or 0))),
+            'reward': max(0, min(500, int(b.get('reward', default_reward) or 0))),
             'class_ids': json.dumps(cids),
             'visible': 1 if b.get('visible', True) else 0}
 
 
 @route('POST', r'/api/admin/assignments', auth='admin')
 def api_admin_assignment_create(req):
-    d = _assign_payload(req.body)
     with db.get_conn() as conn:
+        d = _assign_payload(req.body, db.reward_setting(conn, 'assignment_default_points'))
         cur = conn.execute(
             'INSERT INTO assignments(title,description,start_at,end_at,reward,class_ids,visible,created_at) '
             'VALUES(?,?,?,?,?,?,?,?)',
@@ -2244,9 +2257,10 @@ def _save_assignment_problems(conn, aid, pids):
 @route('PUT', r'/api/admin/assignments/(\d+)', auth='admin')
 def api_admin_assignment_update(req):
     aid = int(req.params[0])
-    d = _assign_payload(req.body)
     with db.get_conn() as conn:
-        need(db.one(conn.execute('SELECT id FROM assignments WHERE id=?', (aid,))), '作业不存在', 404)
+        current = db.one(conn.execute('SELECT reward FROM assignments WHERE id=?', (aid,)))
+        need(current, '作业不存在', 404)
+        d = _assign_payload(req.body, current['reward'])
         conn.execute('UPDATE assignments SET title=?,description=?,start_at=?,end_at=?,reward=?,class_ids=?,'
                      'visible=?,updated_at=? WHERE id=?',
                      (d['title'], d['description'], d['start_at'], d['end_at'], d['reward'],
@@ -2720,15 +2734,31 @@ def api_admin_settings_get(req):
 @route('PUT', r'/api/admin/settings', auth='admin')
 def api_admin_settings(req):
     allowed = {'site_name', 'site_subtitle', 'registration_open', 'auto_approve',
-               'difficulty_points', 'footer_text', 'judge_workers', 'judge_python',
+               'difficulty_points', 'contest_ac_points', 'assignment_default_points',
+               'footer_text', 'judge_workers', 'judge_python',
                'plagiarism_threshold', 'login_guard', 'login_ip_limit',
                'login_user_limit', 'login_lock_seconds'}
-    body = req.body or {}
+    body = dict(req.body or {})
     # 评测解释器：留空表示跟随服务解释器；填了就必须是个真实存在的文件
     py = (body.get('judge_python') or '').strip()
     if py and not os.path.isfile(py):
         raise ApiError('评测解释器路径不存在：%s' % py)
+    if 'contest_ac_points' in body:
+        body['contest_ac_points'] = _point_amount(body['contest_ac_points'], '竞赛通过奖励')
+    if 'assignment_default_points' in body:
+        body['assignment_default_points'] = _point_amount(body['assignment_default_points'], '作业默认完成奖励', maximum=500)
     with db.get_conn() as conn:
+        if 'difficulty_points' in body:
+            values = body['difficulty_points']
+            if isinstance(values, str):
+                values = jl(values, None)
+            need(isinstance(values, dict) and values.keys() <= db.DIFF_POINTS.keys(), '难度积分配置不合法')
+            changes = {d: _point_amount(value, f'{d}首通过积分') for d, value in values.items()}
+            conn.execute('BEGIN IMMEDIATE')
+            saved = jl(db.get_setting(conn, 'difficulty_points'), db.DIFF_POINTS)
+            points = {**db.DIFF_POINTS, **saved} if isinstance(saved, dict) else dict(db.DIFF_POINTS)
+            points.update(changes)
+            body['difficulty_points'] = json.dumps(points, ensure_ascii=False)
         for k, v in body.items():
             if k in allowed:
                 db.set_setting(conn, k, v)
