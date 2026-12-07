@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
-APP_NAME = '题目验收工具'
+APP_NAME = 'ProblemInspector'
 SKIP_PACKAGES = {'test', 'tests', 'site-packages', '__pycache__', 'ensurepip', 'idlelib', 'turtledemo'}
 
 
@@ -56,8 +56,8 @@ def build():
         ], check=True, cwd=ROOT)
     output = ROOT / 'dist' / APP_NAME
     add_python(output / 'Python')
-    shutil.copy2(ROOT / 'README.txt', output / '使用说明.txt')
-    shutil.copytree(ROOT / '示例', output / '示例')
+    shutil.copy2(ROOT / 'README.txt', output / 'README.txt')
+    shutil.copytree(ROOT / 'examples', output / 'examples')
     package = ROOT / 'dist' / f'{APP_NAME}-Windows.zip'
     with ZipFile(package, 'w', compression=ZIP_DEFLATED, compresslevel=5) as archive:
         for path in sorted(output.rglob('*')):
