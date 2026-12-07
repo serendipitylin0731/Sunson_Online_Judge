@@ -30,7 +30,6 @@ if not defined PYEXE (
 
 echo 使用解释器："%PYEXE%" %PYARGS%
 if /i "%~1"=="--lan" goto :lan
-if /i "%~1"=="--check-problem" goto :check_problem
 "%PYEXE%" %PYARGS% -c "from tools.lan_setup import port_busy; raise SystemExit(3 if port_busy(8000) else 0)"
 if errorlevel 1 (
   set "RESULT=%ERRORLEVEL%"
@@ -46,14 +45,6 @@ goto :finish
 title 星火 OJ - 局域网配置
 "%PYEXE%" %PYARGS% tools\lan_setup.py %*
 set "RESULT=%ERRORLEVEL%"
-goto :finish
-
-:check_problem
-"%PYEXE%" %PYARGS% -m tools.problem_check
-set "RESULT=%ERRORLEVEL%"
-if not "%RESULT%"=="0" goto :finish
-popd
-exit /b 0
 
 :finish
 if not "%RESULT%"=="0" echo 操作结束，退出码 %RESULT%。请查看上方提示。
