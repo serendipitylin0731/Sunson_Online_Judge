@@ -362,7 +362,7 @@ DEFAULT_SETTINGS = {
     'judge_workers': '2',
     'judge_python': '',
     'plagiarism_threshold': '0.80',
-    'footer_text': '星火 OJ · 本机局域网部署 · Python 3 评测',
+    'footer_text': '开发人员：Donkey _serendipity',
     # 登录保护：同一 IP / 同一账号在 lock_seconds 内失败达到上限就暂时拒绝登录
     'login_guard': '1',
     'login_ip_limit': '10',

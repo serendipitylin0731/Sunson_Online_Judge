@@ -385,7 +385,7 @@
     nav.innerHTML = items.map((it) => {
       if (it.sep) return `<div class="nav-group">${it.sep}</div>`;
       const active = it.key === cur || (it.key === 'home' && seg === 'home');
-      return `<a class="nav-item${active ? ' active' : ''}" href="${it.h}">${icon(it.i, 17)}<span>${it.t}</span></a>`;
+      return `<a class="nav-item${active ? ' active' : ''}" href="${it.h}" aria-label="${it.t}" title="${it.t}">${icon(it.i, 17)}<span>${it.t}</span></a>`;
     }).join('');
 
     const foot = document.getElementById('sideFoot');
@@ -404,17 +404,28 @@
   App.toggleNav = function (force) {
     const sb = document.getElementById('sidebar');
     const sc = document.getElementById('scrim');
-    const open = force === undefined ? !sb.classList.contains('open') : force;
+    const mobile = window.matchMedia('(max-width: 860px)').matches;
+    const open = mobile && (force === undefined ? !sb.classList.contains('open') : force);
     sb.classList.toggle('open', open);
     sc.classList.toggle('show', open);
-    const mobile = window.matchMedia('(max-width: 860px)').matches;
+    sb.inert = mobile && !open;
     const expanded = mobile ? open : !document.body.classList.contains('sidebar-collapsed');
-    document.getElementById('menuToggle').setAttribute('aria-expanded', String(expanded));
+    const toggle = document.getElementById('sidebarToggle');
+    const label = expanded ? '收起侧边栏' : '展开侧边栏';
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+    toggle.querySelector('span').textContent = label;
+    const menu = document.getElementById('menuToggle');
+    menu.setAttribute('aria-expanded', String(open));
+    menu.setAttribute('aria-label', open ? '关闭侧边栏' : '打开侧边栏');
   };
 
   App.toggleSidebar = function () {
     if (window.matchMedia('(max-width: 860px)').matches) {
-      App.toggleNav();
+      const open = !document.getElementById('sidebar').classList.contains('open');
+      App.toggleNav(open);
+      (open ? document.querySelector('#nav a') : document.getElementById('menuToggle'))?.focus();
     } else {
       const collapsed = document.body.classList.toggle('sidebar-collapsed');
       try { localStorage.setItem('oj_sidebar_collapsed', Number(collapsed)); } catch { /* 可继续操作 */ }
