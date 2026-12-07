@@ -2028,17 +2028,20 @@ def _markdown_import(req, file, suffix):
     mode = req.body.get('import_mode')
     expected_kind = req.body.get('problem_kind')
 
-    def stage(index, name, markup, case_upload=None):
+    def stage(index, name, markup, case_upload=None, direct_data=None):
         nonlocal remaining_bytes
         data = problem_import.markdown_problem(markup, name)
-        if case_upload is not None:
-            content, extension = case_upload
-            grading, used = problem_import.archive_grading_data(content, extension, remaining_bytes)
+        grading = None
+        if case_upload:
+            grading, used = problem_import.archive_grading_data(*case_upload, remaining_bytes)
+        elif direct_data:
+            grading, used = problem_import.read_grading_data(*direct_data, remaining_bytes)
+        if grading is not None:
             remaining_bytes -= used
             declared = data.get('score_mode')
             need(not declared or declared == grading['score_mode'],
-                 '题面声明按空计分，配套包应包含 1.txt、2.txt 等答案文件' if declared == 'blanks'
-                 else '题面声明测试点计分，配套包应包含同名的 .in 和 .out 文件')
+                 '题面声明按空计分，请放入 1.txt、2.txt 等答案文件' if declared == 'blanks'
+                 else '题面声明测试点计分，请放入同名的 .in 和 .out 文件')
             data.update(grading)
         templated = bool(data.get('code_template', '').strip())
         if expected_kind == 'standard':
@@ -2046,12 +2049,12 @@ def _markdown_import(req, file, suffix):
         elif expected_kind:
             need(templated, '代码填空题的 Markdown 必须包含「## 代码模板」章节和 Python 代码块')
             if expected_kind == 'fill_blanks':
-                need(case_upload and data.get('score_mode') == 'blanks',
-                     '按空计分需要 ZIP/RAR 答案包，包内按顺序放入 1.txt、2.txt 等文件')
+                need(grading and data.get('score_mode') == 'blanks',
+                     '按空计分需要从 1.txt 开始连续编号的答案文件')
             else:
                 need(data.get('score_mode') != 'blanks', '测试点计分需要同名的 .in 和 .out 文件')
         if data.get('score_mode') == 'blanks':
-            need(case_upload, '按空计分题缺少 ZIP/RAR 答案包，包内须包含 1.txt、2.txt 等文件')
+            need(grading, '按空计分题缺少答案文件，请按 1.txt、2.txt 等顺序放入压缩包')
         metadata, cases = _problem_payload(data)
         prepared.append((index, metadata, cases))
 
@@ -2063,15 +2066,20 @@ def _markdown_import(req, file, suffix):
             stage(1, file['filename'], file['content'], case_upload)
             total = 1
         else:
-            wanted = {'.md', *problem_import.ARCHIVE_SUFFIXES}
+            wanted = {'.md', *problem_import.ARCHIVE_SUFFIXES, *problem_import.GRADING_SUFFIXES}
             with problem_import.archive_files(file['content'], suffix, wanted) as (archive, files):
                 markdowns = sorted(name for name in files if name.endswith('.md'))
+                packages = {name for name in files if name.endswith(problem_import.ARCHIVE_SUFFIXES)}
+                grading_files = {name: entry for name, entry in files.items() if problem_import.is_grading_entry(name)}
                 total = len(markdowns)
                 need(total, '题目包中缺少 .md 题面。测试包或答案包请上传到单题导入对应的数据栏')
                 need(total <= PROBLEM_IMPORT_MAX, '压缩包最多支持 %d 道 Markdown 题目' % PROBLEM_IMPORT_MAX)
                 need(mode != 'single' or total == 1, '单题整包只能包含一个 Markdown 题面，多道题请选择「批量导入」')
-                need(sum(entry.file_size for entry in files.values()) <= problem_import.MAX_TEST_BYTES,
-                     '题面和配套压缩包解压后合计不能超过 64 MB')
+                need(total == 1 or not grading_files, '题目包包含多个题面，请把每道题的数据放入与其题面同名的 ZIP/RAR')
+                included = set(markdowns) | packages | grading_files.keys()
+                need(sum(files[name].file_size for name in included) <= problem_import.MAX_TEST_BYTES,
+                     '题面和数据文件解压后合计不能超过 64 MB')
+                direct_data = (archive, grading_files) if grading_files else None
                 matched = set()
                 for i, name in enumerate(markdowns, 1):
                     entry = files[name]
@@ -2081,6 +2089,8 @@ def _markdown_import(req, file, suffix):
                     try:
                         if len(companions) > 1:
                             raise problem_import.ImportProblem('同名 ZIP 和 RAR 同时存在，请只保留一个')
+                        if companions and direct_data:
+                            raise problem_import.ImportProblem('同时发现直接存放的数据和同名数据包，请保留一种')
                         case_upload = None
                         if companions:
                             pair = companions[0]
@@ -2088,10 +2098,10 @@ def _markdown_import(req, file, suffix):
                                                                     problem_import.MAX_ARCHIVE_BYTES),
                                            PurePosixPath(pair).suffix)
                         markup = problem_import.read_entry(archive, entry, problem_import.MAX_MARKDOWN_BYTES)
-                        stage(i, entry.filename, markup, case_upload)
+                        stage(i, entry.filename, markup, case_upload, direct_data)
                     except (problem_import.ImportProblem, ApiError) as exc:
                         issues.append({'row': i, 'title': entry.filename, 'kind': 'error', 'reason': str(exc)})
-                for name in sorted(set(files) - set(markdowns) - matched):
+                for name in sorted(packages - matched):
                     issues.append({'row': '—', 'title': files[name].filename, 'kind': 'warn',
                                    'reason': '同目录下没有同名的 Markdown 题面，测试包已跳过'})
     except problem_import.ImportProblem as exc:

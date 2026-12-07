@@ -1515,7 +1515,9 @@
       if (kind.sample) sample.href = PROBLEM_IMPORT_URL + kind.sample;
       find('pimpDataLabel').innerHTML = kind.dataLabel + (blanks ? ' <span class="req">*</span>' : '（可选）');
       find('pimpDataHelp').textContent = `.zip 或 .rar，最大 32 MB。${kind.dataHelp}`;
-      find('pimpSinglePackHelp').textContent = `包内放一个 .md 和${blanks ? '同名答案包' : '可选的同名测试数据包'}，两者放在同一目录。最大 32 MB。`;
+      find('pimpSinglePackHelp').textContent = blanks
+        ? '根目录直接放一个 .md 和 1.txt、2.txt 等答案文件。最大 32 MB。'
+        : '根目录直接放一个 .md 和成对的 .in、.out 文件。最大 32 MB。';
       button.textContent = single ? '导入单题' : '导入题目包';
       form.querySelectorAll('.pimp-choice').forEach((choice) => {
         choice.classList.toggle('on', choice.querySelector('input').checked);

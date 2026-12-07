@@ -30,6 +30,7 @@ MAX_TEST_FILE_BYTES = 8 * 1024 * 1024
 MAX_TEST_BYTES = 64 * 1024 * 1024
 MAX_TESTCASES = 2000
 ARCHIVE_SUFFIXES = ('.zip', '.rar')
+GRADING_SUFFIXES = {'.in', '.out', '.txt'}
 TEXT_SECTIONS = {'题目描述': 'description', '输入格式': 'input_desc', '输出格式': 'output_desc',
                  '提示': 'hint', '代码模板': 'code_template'}
 TEXT_FIELDS = {'difficulty', 'tags', 'source', 'score_mode'}
@@ -251,50 +252,59 @@ def _test_order(name):
 
 
 def archive_grading_data(content, suffix, max_bytes=MAX_TEST_BYTES):
-    with archive_files(content, suffix, {'.in', '.out', '.txt'}) as (archive, entries):
-        files = {name: entry for name, entry in entries.items() if not name.endswith('.txt')}
-        numbered = {}
-        for name, entry in entries.items():
-            stem = PurePosixPath(name).stem
-            if name.endswith('.txt') and re.fullmatch(r'[0-9]+', stem):
-                if len(stem) > 4 or not 1 <= int(stem) <= MAX_TESTCASES or int(stem) in numbered:
-                    raise ImportProblem('答案文件编号无效或重复「%s」' % entry.filename)
-                numbered[int(stem)] = entry
-        if numbered:
-            if files:
-                raise ImportProblem('同一压缩包请只放填空答案或测试点文件')
-            size = sum(entry.file_size for entry in numbered.values())
-            if size > max_bytes:
-                raise ImportProblem('填空答案解压后超过本次导入的大小限制')
-            if set(numbered) != set(range(1, len(numbered) + 1)):
-                raise ImportProblem('答案文件须从 1.txt 起连续编号')
-            keys = []
-            for i in range(1, len(numbered) + 1):
-                entry = numbered[i]
-                text = _test_text(read_entry(archive, entry, MAX_TEST_FILE_BYTES), entry.filename)
-                answers = list(dict.fromkeys(line.strip() for line in text.splitlines() if line.strip()))
-                if not answers:
-                    raise ImportProblem('答案文件「%s」没有有效答案' % entry.filename)
-                keys.append(answers)
-            return {'score_mode': 'blanks', 'blank_keys': keys, 'testcases': []}, size
-        pairs = {}
-        for name, entry in files.items():
-            stem, ext = name.rsplit('.', 1)
-            pairs.setdefault(stem, {})[ext] = entry
-        if not 1 <= len(pairs) <= MAX_TESTCASES:
-            raise ImportProblem('压缩包须包含 1–%d 组 .in/.out 测试文件' % MAX_TESTCASES)
-        for stem, pair in pairs.items():
-            if len(pair) != 2:
-                missing = 'out' if 'in' in pair else 'in'
-                raise ImportProblem('测试点「%s」缺少 .%s 文件' % (stem, missing))
-        size = sum(entry.file_size for entry in files.values())
+    with archive_files(content, suffix, GRADING_SUFFIXES) as (archive, entries):
+        return read_grading_data(archive, entries, max_bytes)
+
+
+def is_grading_entry(name):
+    name = PurePosixPath(name)
+    return name.suffix in ('.in', '.out') or (name.suffix == '.txt' and bool(re.fullmatch(r'[0-9]+', name.stem)))
+
+
+def read_grading_data(archive, entries, max_bytes):
+    files = {name: entry for name, entry in entries.items() if name.endswith(('.in', '.out'))}
+    numbered = {}
+    for name, entry in entries.items():
+        stem = PurePosixPath(name).stem
+        if name.endswith('.txt') and re.fullmatch(r'[0-9]+', stem):
+            if len(stem) > 4 or not 1 <= int(stem) <= MAX_TESTCASES or int(stem) in numbered:
+                raise ImportProblem('答案文件编号无效或重复「%s」' % entry.filename)
+            numbered[int(stem)] = entry
+    if numbered:
+        if files:
+            raise ImportProblem('同一题目请只放填空答案或测试点文件')
+        size = sum(entry.file_size for entry in numbered.values())
         if size > max_bytes:
-            raise ImportProblem('测试数据解压后超过本次导入的大小限制')
-        cases = []
-        for stem in sorted(pairs, key=_test_order):
-            case = {}
-            for ext, field in (('in', 'input'), ('out', 'output')):
-                entry = pairs[stem][ext]
-                case[field] = _test_text(read_entry(archive, entry, MAX_TEST_FILE_BYTES), entry.filename)
-            cases.append(case)
-        return {'score_mode': 'tests', 'testcases': cases}, size
+            raise ImportProblem('填空答案解压后超过本次导入的大小限制')
+        if set(numbered) != set(range(1, len(numbered) + 1)):
+            raise ImportProblem('答案文件须从 1.txt 起连续编号')
+        keys = []
+        for i in range(1, len(numbered) + 1):
+            entry = numbered[i]
+            text = _test_text(read_entry(archive, entry, MAX_TEST_FILE_BYTES), entry.filename)
+            answers = list(dict.fromkeys(line.strip() for line in text.splitlines() if line.strip()))
+            if not answers:
+                raise ImportProblem('答案文件「%s」没有有效答案' % entry.filename)
+            keys.append(answers)
+        return {'score_mode': 'blanks', 'blank_keys': keys, 'testcases': []}, size
+    pairs = {}
+    for name, entry in files.items():
+        stem, ext = name.rsplit('.', 1)
+        pairs.setdefault(stem, {})[ext] = entry
+    if not 1 <= len(pairs) <= MAX_TESTCASES:
+        raise ImportProblem('压缩包须包含 1–%d 组 .in/.out 测试文件' % MAX_TESTCASES)
+    for stem, pair in pairs.items():
+        if len(pair) != 2:
+            missing = 'out' if 'in' in pair else 'in'
+            raise ImportProblem('测试点「%s」缺少 .%s 文件' % (stem, missing))
+    size = sum(entry.file_size for entry in files.values())
+    if size > max_bytes:
+        raise ImportProblem('测试数据解压后超过本次导入的大小限制')
+    cases = []
+    for stem in sorted(pairs, key=_test_order):
+        case = {}
+        for ext, field in (('in', 'input'), ('out', 'output')):
+            entry = pairs[stem][ext]
+            case[field] = _test_text(read_entry(archive, entry, MAX_TEST_FILE_BYTES), entry.filename)
+        cases.append(case)
+    return {'score_mode': 'tests', 'testcases': cases}, size
