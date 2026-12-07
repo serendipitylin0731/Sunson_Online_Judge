@@ -1982,6 +1982,7 @@ def api_admin_users_import(req):
 # Markdown 题目导入
 # =====================================================================
 PROBLEM_IMPORT_MAX = 300
+IMPORT_PROBLEM_KINDS = {'standard', 'fill_tests', 'fill_blanks'}
 
 
 @route('GET', r'/api/admin/problems/template', auth='admin')
@@ -1993,11 +1994,19 @@ def api_admin_problem_markdown_template(req):
     })
 
 
-@route('GET', r'/api/admin/problems/sample-fill\.zip', auth='admin')
-def api_admin_problem_fill_sample(req):
-    sample = Path(db.BASE_DIR) / 'templates' / '统计偶数的个数-填空样板.zip'
-    return RawResponse(sample.read_bytes(), 'application/zip', {
-        'Content-Disposition': "attachment; filename=fill_in_sample.zip; filename*=UTF-8''" + quote(sample.name),
+@route('GET', r'/api/admin/problems/(sample-fill\.zip|sample-fill-blanks\.zip|template-fill-tests\.md|template-fill-blanks\.md)', auth='admin')
+def api_admin_problem_fill_template(req):
+    filename = req.params[0]
+    names = {
+        'sample-fill.zip': '统计偶数的个数-填空样板.zip',
+        'sample-fill-blanks.zip': '拆分两位数-按空计分样板.zip',
+        'template-fill-tests.md': '统计偶数的个数.md',
+        'template-fill-blanks.md': '拆分两位数.md',
+    }
+    sample = Path(db.BASE_DIR) / 'templates' / names[filename]
+    content_type = 'text/markdown; charset=utf-8' if sample.suffix == '.md' else 'application/zip'
+    return RawResponse(sample.read_bytes(), content_type, {
+        'Content-Disposition': "attachment; filename=%s; filename*=UTF-8''%s" % (filename, quote(sample.name)),
     })
 
 
@@ -2016,6 +2025,8 @@ def api_admin_testcases_preview(req):
 def _markdown_import(req, file, suffix):
     prepared, issues = [], []
     remaining_bytes = problem_import.MAX_TEST_BYTES
+    mode = req.body.get('import_mode')
+    expected_kind = req.body.get('problem_kind')
 
     def stage(index, name, markup, case_upload=None):
         nonlocal remaining_bytes
@@ -2023,8 +2034,24 @@ def _markdown_import(req, file, suffix):
         if case_upload is not None:
             content, extension = case_upload
             grading, used = problem_import.archive_grading_data(content, extension, remaining_bytes)
-            data.update(grading)
             remaining_bytes -= used
+            declared = data.get('score_mode')
+            need(not declared or declared == grading['score_mode'],
+                 '题面声明按空计分，配套包应包含 1.txt、2.txt 等答案文件' if declared == 'blanks'
+                 else '题面声明测试点计分，配套包应包含同名的 .in 和 .out 文件')
+            data.update(grading)
+        templated = bool(data.get('code_template', '').strip())
+        if expected_kind == 'standard':
+            need(not templated, '题面包含代码模板，请选择对应的代码填空题型')
+        elif expected_kind:
+            need(templated, '代码填空题的 Markdown 必须包含「## 代码模板」章节和 Python 代码块')
+            if expected_kind == 'fill_blanks':
+                need(case_upload and data.get('score_mode') == 'blanks',
+                     '按空计分需要 ZIP/RAR 答案包，包内按顺序放入 1.txt、2.txt 等文件')
+            else:
+                need(data.get('score_mode') != 'blanks', '测试点计分需要同名的 .in 和 .out 文件')
+        if data.get('score_mode') == 'blanks':
+            need(case_upload, '按空计分题缺少 ZIP/RAR 答案包，包内须包含 1.txt、2.txt 等文件')
         metadata, cases = _problem_payload(data)
         prepared.append((index, metadata, cases))
 
@@ -2040,7 +2067,9 @@ def _markdown_import(req, file, suffix):
             with problem_import.archive_files(file['content'], suffix, wanted) as (archive, files):
                 markdowns = sorted(name for name in files if name.endswith('.md'))
                 total = len(markdowns)
-                need(1 <= total <= PROBLEM_IMPORT_MAX, '压缩包须包含 1–%d 道 Markdown 题目' % PROBLEM_IMPORT_MAX)
+                need(total, '题目包中缺少 .md 题面。测试包或答案包请上传到单题导入对应的数据栏')
+                need(total <= PROBLEM_IMPORT_MAX, '压缩包最多支持 %d 道 Markdown 题目' % PROBLEM_IMPORT_MAX)
+                need(mode != 'single' or total == 1, '单题整包只能包含一个 Markdown 题面，多道题请选择「批量导入」')
                 need(sum(entry.file_size for entry in files.values()) <= problem_import.MAX_TEST_BYTES,
                      '题面和配套压缩包解压后合计不能超过 64 MB')
                 matched = set()
@@ -2068,7 +2097,8 @@ def _markdown_import(req, file, suffix):
     except problem_import.ImportProblem as exc:
         raise ApiError(str(exc)) from None
 
-    created = skipped = testcase_count = 0
+    skipped = test_points = blank_count = 0
+    imported = []
     no_case = []
     allow_duplicate = req.body.get('on_duplicate') == 'create'
     with db.get_conn() as conn:
@@ -2079,13 +2109,18 @@ def _markdown_import(req, file, suffix):
                 skipped += 1
                 issues.append({'row': index, 'title': title, 'kind': 'skip', 'reason': '已有同名题目'})
                 continue
-            _insert_problem(conn, metadata, cases, req.user['id'])
-            testcase_count += len(cases) or len(jl(metadata['blank_keys'], []))
-            created += 1
+            pid = _insert_problem(conn, metadata, cases, req.user['id'])
+            blanks = len(jl(metadata['blank_keys'], []))
+            test_points += len(cases)
+            blank_count += blanks
+            kind = ('fill_blanks' if metadata['score_mode'] == 'blanks' else
+                    'fill_tests' if metadata['code_template'] else 'standard')
+            imported.append({'id': pid, 'title': title, 'kind': kind, 'test_points': len(cases), 'blank_count': blanks})
             if not cases and metadata['score_mode'] == 'tests':
                 no_case.append(title)
-    return {'created': created, 'skipped': skipped, 'testcases': testcase_count, 'total': total,
-            'issues': issues[:300], 'issue_count': len(issues), 'no_case': no_case}
+    return {'created': len(imported), 'skipped': skipped, 'failed': total - skipped - len(imported),
+            'testcases': test_points + blank_count, 'test_points': test_points, 'blank_count': blank_count,
+            'total': total, 'imported': imported, 'issues': issues[:300], 'issue_count': len(issues), 'no_case': no_case}
 
 
 @route('POST', r'/api/admin/problems/import', auth='admin')
@@ -2095,6 +2130,12 @@ def api_admin_problems_import(req):
     suffix = PurePosixPath(file['filename']).suffix.lower()
     need(suffix == '.md' or suffix in problem_import.ARCHIVE_SUFFIXES,
          '题目导入支持 .md、.zip 和 .rar 文件')
+    mode = req.body.get('import_mode')
+    kind = req.body.get('problem_kind')
+    need(mode in (None, 'single', 'batch'), '请选择单题导入或批量导入')
+    need(kind is None or (mode == 'single' and isinstance(kind, str) and kind in IMPORT_PROBLEM_KINDS),
+         '请选择单题导入的题型')
+    need(mode != 'batch' or suffix in problem_import.ARCHIVE_SUFFIXES, '批量导入须上传 ZIP 或 RAR 题目包')
     return _markdown_import(req, file, suffix)
 
 

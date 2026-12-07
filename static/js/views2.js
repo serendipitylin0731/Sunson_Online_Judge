@@ -549,7 +549,7 @@
         <span class="small muted">共 ${d.total} 道题（含隐藏与比赛题）</span>
         <div class="right flex" style="gap:8px;flex-wrap:wrap">
           <button class="btn btn-sm" onclick="V.manageProblemTags()">管理标签</button>
-          <button class="btn btn-sm" onclick="V.importProblems()">批量导入题目</button>
+          <button class="btn btn-sm" onclick="V.importProblems()">导入题目</button>
           <button class="btn btn-primary btn-sm" onclick="V.adminNewProblem()">+ 新建题目</button>
         </div>
       </div>
@@ -1362,105 +1362,261 @@
     });
   };
 
-  // ---------- 题目批量导入
+  // ---------- 题目导入
+  const PROBLEM_IMPORT_KINDS = {
+    standard: {
+      title: '普通编程题', detail: '提交完整程序', template: 'template.md',
+      markupHelp: '用 Markdown 填写题目描述、输入输出格式和样例。',
+      dataLabel: '测试数据包', dataHelp: '每组测试点使用一对同名文件，如 1.in 和 1.out。',
+    },
+    fill_tests: {
+      title: '代码填空 · 测试点计分', detail: '运行补全后的代码', template: 'template-fill-tests.md',
+      markupHelp: '在「代码模板」章节用 {{填空}} 标记表达式，或用成对的自由编辑标记指定代码区。',
+      sample: 'sample-fill.zip', dataLabel: '测试数据包', dataHelp: '每组测试点使用一对同名文件，如 1.in 和 1.out。',
+    },
+    fill_blanks: {
+      title: '代码填空 · 按空计分', detail: '逐空匹配标准答案', template: 'template-fill-blanks.md',
+      markupHelp: '在「代码模板」章节用 {{填空}} 标记表达式，并按出现顺序准备答案。',
+      sample: 'sample-fill-blanks.zip', dataLabel: '填空答案包', dataHelp: '从 1.txt 开始按空编号，每行填写一种可接受的答案。',
+    },
+  };
+  const PROBLEM_IMPORT_URL = '/api/admin/problems/';
+  let problemImportPending = false;
+
   V.importProblems = function () {
-    A.modal({
-      title: '批量导入题目',
+    if (problemImportPending) return A.toast('题目正在导入，请稍候');
+    const modal = A.modal({
+      title: '导入题目',
       size: 'lg',
-      body: `
-        <div class="flex" style="flex-wrap:wrap;margin-bottom:8px">
-          <a class="btn btn-sm" href="/api/admin/problems/template.md" download>下载单题 .md 模板</a>
-          <a class="btn btn-sm" href="/api/admin/problems/sample-fill.zip" download>下载填空样板题 .zip</a>
-        </div>
-        <p class="small muted">Markdown 文件名即题目标题。批量导入时，把「题目标题.md」和可选的同名测试包直接放在 ZIP 或 RAR 的根目录。测试包内按文件名配对 .in 和 .out。</p>
-        <div class="field" style="margin-top:16px">
-          <label class="label" for="pimpFile">题目文件 <span class="req">*</span></label>
-          <input class="input" type="file" id="pimpFile" accept=".md,.zip,.rar" onchange="V.pimpFileChanged(this)">
-        </div>
-        <div class="field" id="pimpArchiveField" hidden>
-          <label class="label" for="pimpArchive">单题测试数据（可选）</label>
-          <input class="input" type="file" id="pimpArchive" accept=".zip,.rar">
-        </div>
-        <div class="field"><label class="label">同名题目处理</label>
-          <select class="select" id="pimpDup">
-            <option value="skip">跳过（推荐，测试数据也不会重复追加）</option>
-            <option value="create">仍然新建一道同名题目</option>
-          </select></div>
-        <div id="pimpResult"></div>`,
+      body: `<form class="problem-import" id="problemImportForm">
+        <fieldset id="pimpFields" class="pimp-fields">
+          <fieldset class="pimp-group">
+            <legend class="label">导入方式</legend>
+            <div class="pimp-options">
+              <label class="pimp-choice"><input type="radio" name="import_mode" value="single" checked>
+                <span><b>单题导入</b><small>一份 Markdown 或一个单题整包</small></span></label>
+              <label class="pimp-choice"><input type="radio" name="import_mode" value="batch">
+                <span><b>批量导入</b><small>一个 ZIP 或 RAR，可混合题型</small></span></label>
+            </div>
+          </fieldset>
+
+          <div id="pimpSingle">
+            <fieldset class="pimp-group">
+              <legend class="label">题目类型</legend>
+              <div class="pimp-options pimp-kinds">
+                ${Object.entries(PROBLEM_IMPORT_KINDS).map(([key, kind]) => `<label class="pimp-choice">
+                  <input type="radio" name="problem_kind" value="${key}" ${key === 'standard' ? 'checked' : ''}>
+                  <span><b>${kind.title}</b><small>${kind.detail}</small></span></label>`).join('')}
+              </div>
+            </fieldset>
+            <div class="pimp-guide">
+              <p id="pimpKindHelp"></p>
+              <div class="pimp-links">
+                <a id="pimpTemplate" href="${PROBLEM_IMPORT_URL}template.md" download>下载 Markdown 模板</a>
+                <a id="pimpSample" download hidden>下载样板 ZIP（单题整包）</a>
+              </div>
+            </div>
+            <fieldset class="pimp-group">
+              <legend class="label">上传方式</legend>
+              <div class="pimp-radio-row">
+                <label class="check"><input type="radio" name="single_format" value="markdown" checked> 分开上传</label>
+                <label class="check"><input type="radio" name="single_format" value="archive"> 单题整包</label>
+              </div>
+            </fieldset>
+            <div id="pimpSeparate" class="pimp-files">
+              <div class="field">
+                <label class="label" for="pimpMarkdown">题面 Markdown <span class="req">*</span></label>
+                <input class="input" type="file" id="pimpMarkdown" accept=".md" aria-describedby="pimpMarkdownHelp">
+                <div class="hint" id="pimpMarkdownHelp">.md，UTF-8，文件名即题目标题。最大 1 MB。</div>
+              </div>
+              <div class="field">
+                <label class="label" id="pimpDataLabel" for="pimpData"></label>
+                <input class="input" type="file" id="pimpData" accept=".zip,.rar" aria-describedby="pimpDataHelp">
+                <div class="hint" id="pimpDataHelp"></div>
+              </div>
+            </div>
+            <div id="pimpPacked" hidden>
+              <div class="field">
+                <label class="label" for="pimpSinglePack">单题 ZIP / RAR <span class="req">*</span></label>
+                <input class="input" type="file" id="pimpSinglePack" accept=".zip,.rar" aria-describedby="pimpSinglePackHelp">
+                <div class="hint" id="pimpSinglePackHelp"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="pimpBatch" hidden>
+            <div class="pimp-guide">
+              <p>每道题用一个 <code>题目标题.md</code>。配套数据包与题面放在同一目录，使用相同的文件名主体。</p>
+              <dl class="pimp-batch-types">
+                <div><dt>普通编程题</dt><dd>数据包内放同名的 <code>.in</code> 和 <code>.out</code>。</dd></div>
+                <div><dt>代码填空 · 测试点计分</dt><dd>题面包含「代码模板」，数据包内放 <code>.in</code> 和 <code>.out</code>。</dd></div>
+                <div><dt>代码填空 · 按空计分</dt><dd>题面包含「代码模板」，答案包内放 <code>1.txt</code>、<code>2.txt</code> 等。</dd></div>
+              </dl>
+              <details class="pimp-example">
+                <summary>查看题目包目录示例</summary>
+                <pre class="code">周练.zip
+├─ 两数之和.md
+├─ 两数之和.zip          内含 1.in、1.out
+├─ 统计偶数的个数.md
+├─ 统计偶数的个数.zip    内含 1.in、1.out
+├─ 拆分两位数.md
+└─ 拆分两位数.zip        内含 1.txt、2.txt</pre>
+              </details>
+              <div class="pimp-links">
+                <a href="${PROBLEM_IMPORT_URL}template.md" download>普通题 Markdown 模板</a>
+                <a href="${PROBLEM_IMPORT_URL}sample-fill.zip" download>测试点计分样板 ZIP</a>
+                <a href="${PROBLEM_IMPORT_URL}sample-fill-blanks.zip" download>按空计分样板 ZIP</a>
+              </div>
+            </div>
+            <div class="field">
+              <label class="label" for="pimpBatchPack">批量题目包 <span class="req">*</span></label>
+              <input class="input" type="file" id="pimpBatchPack" accept=".zip,.rar" aria-describedby="pimpBatchHelp">
+              <div class="hint" id="pimpBatchHelp">一个 .zip 或 .rar，最大 32 MB，最多 300 道题。</div>
+            </div>
+          </div>
+
+          <div class="field pimp-duplicate"><label class="label" for="pimpDup">同名题目</label>
+            <select class="select" id="pimpDup">
+              <option value="skip">跳过同名题目</option>
+              <option value="create">新建同名题目</option>
+            </select>
+          </div>
+        </fieldset>
+        <div id="pimpError" class="pimp-error" role="alert" hidden></div>
+        <div id="pimpResult" aria-live="polite"></div>
+      </form>`,
       footer: `<button class="btn" onclick="App.closeModal()">关闭</button>
-        <button class="btn btn-primary" id="pimpBtn" onclick="V.doImportProblems()">开始导入</button>`,
+        <button class="btn btn-primary" id="pimpBtn" type="submit" form="problemImportForm">导入单题</button>`,
     });
-    V._pimporting = false;
-  };
+    const find = (id) => modal.querySelector('#' + id);
+    const form = find('problemImportForm');
+    const { import_mode, problem_kind, single_format } = form.elements;
+    const md = find('pimpMarkdown'), data = find('pimpData');
+    const singlePack = find('pimpSinglePack'), batchPack = find('pimpBatchPack');
+    const button = find('pimpBtn'), error = find('pimpError'), result = find('pimpResult');
 
-  V.pimpFileChanged = function (input) {
-    document.getElementById('pimpArchiveField').hidden = !input.files[0]?.name.toLowerCase().endsWith('.md');
-    document.getElementById('pimpArchive').value = '';
-  };
-
-  V.doImportProblems = async function () {
-    if (V._pimporting) return;
-    const input = document.getElementById('pimpFile');
-    const file = input && input.files && input.files[0];
-    if (!file) return A.toast('请先选择题目文件', 'err');
-    const suffix = file.name.toLowerCase().split('.').pop();
-    const maxMB = { md: 1, zip: 32, rar: 32 }[suffix];
-    if (!maxMB) return A.toast('请选择 .md、.zip 或 .rar 文件', 'err');
-    if (file.size > maxMB * 1024 * 1024) return A.toast(`文件不能超过 ${maxMB} MB`, 'err');
-    const fd = new FormData();
-    fd.append('file', file);
-    const archive = document.getElementById('pimpArchive').files[0];
-    if (suffix === 'md' && archive) {
-      if (archive.size > 32 * 1024 * 1024) return A.toast('测试数据压缩包不能超过 32 MB', 'err');
-      fd.append('archive', archive);
+    function syncForm() {
+      const single = import_mode.value === 'single';
+      const separate = single_format.value === 'markdown';
+      const kind = PROBLEM_IMPORT_KINDS[problem_kind.value];
+      const blanks = problem_kind.value === 'fill_blanks';
+      find('pimpSingle').hidden = !single;
+      find('pimpBatch').hidden = single;
+      find('pimpSeparate').hidden = !separate;
+      find('pimpPacked').hidden = separate;
+      md.required = single && separate;
+      data.required = single && separate && blanks;
+      singlePack.required = single && !separate;
+      batchPack.required = !single;
+      find('pimpKindHelp').textContent = kind.markupHelp;
+      find('pimpTemplate').href = PROBLEM_IMPORT_URL + kind.template;
+      const sample = find('pimpSample');
+      sample.hidden = !kind.sample;
+      if (kind.sample) sample.href = PROBLEM_IMPORT_URL + kind.sample;
+      find('pimpDataLabel').innerHTML = kind.dataLabel + (blanks ? ' <span class="req">*</span>' : '（可选）');
+      find('pimpDataHelp').textContent = `.zip 或 .rar，最大 32 MB。${kind.dataHelp}`;
+      find('pimpSinglePackHelp').textContent = `包内放一个 .md 和${blanks ? '同名答案包' : '可选的同名测试数据包'}，两者放在同一目录。最大 32 MB。`;
+      button.textContent = single ? '导入单题' : '导入题目包';
+      form.querySelectorAll('.pimp-choice').forEach((choice) => {
+        choice.classList.toggle('on', choice.querySelector('input').checked);
+      });
     }
-    fd.append('on_duplicate', document.getElementById('pimpDup').value);
-    const btn = document.getElementById('pimpBtn');
-    V._pimporting = true;
-    btn.disabled = true; btn.textContent = '导入中…';
-    try {
-      const r = await A.api('POST', '/api/admin/problems/import', fd);
-      if (document.body.contains(btn)) V.importProblemsResult(r);
-      A.toast(`导入完成：新增 ${r.created} 道题 / ${r.testcases} 个测试点`);
-      await A.refreshMeta();
-      if (A.route === '/admin' && V.adminTab === 'problems') await V.adProblems();
-    } catch (e) {
-      A.toast(e.message, 'err');
-    } finally {
-      V._pimporting = false;
-      if (document.body.contains(btn)) { btn.disabled = false; btn.textContent = '继续导入'; }
-    }
+
+    form.addEventListener('change', (event) => {
+      error.hidden = true;
+      result.replaceChildren();
+      if (event.target.type === 'radio') syncForm();
+      if (event.target.name === 'import_mode') modal.querySelector('.modal-body').scrollTop = 0;
+    });
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (problemImportPending) return;
+      const single = import_mode.value === 'single';
+      const separate = single && single_format.value === 'markdown';
+      const primary = (separate ? md : single ? singlePack : batchPack).files[0];
+      const companion = separate ? data.files[0] : null;
+      const fd = new FormData();
+      try {
+        checkProblemUpload(primary, separate ? ['md'] : ['zip', 'rar'], separate ? 1 : 32);
+        if (companion) checkProblemUpload(companion, ['zip', 'rar'], 32);
+        fd.append('file', primary);
+        if (companion) fd.append('archive', companion);
+        fd.append('import_mode', import_mode.value);
+        if (single) fd.append('problem_kind', problem_kind.value);
+        fd.append('on_duplicate', find('pimpDup').value);
+      } catch (e) {
+        error.textContent = e.message;
+        error.hidden = false;
+        return;
+      }
+      problemImportPending = true;
+      error.hidden = true;
+      result.replaceChildren();
+      find('pimpFields').disabled = true;
+      button.disabled = true;
+      button.textContent = '导入中…';
+      let report;
+      try {
+        report = await A.api('POST', PROBLEM_IMPORT_URL + 'import', fd);
+        if (form.isConnected) showProblemImportResult(result, report);
+        else A.toast(`题目导入完成，新增 ${report.created} 道题`);
+      } catch (e) {
+        if (form.isConnected) {
+          error.textContent = e.message;
+          error.hidden = false;
+          error.scrollIntoView({ block: 'nearest' });
+        } else A.toast(e.message, 'err');
+      } finally {
+        problemImportPending = false;
+        find('pimpFields').disabled = false;
+        button.disabled = false;
+        syncForm();
+      }
+      if (report?.created) {
+        try {
+          await A.refreshMeta();
+          if (A.route === '/admin' && V.adminTab === 'problems') await V.adProblems();
+        } catch (e) { A.toast('题目已导入，列表刷新失败', 'err'); }
+      }
+    });
+    syncForm();
   };
 
-  V.importProblemsResult = function (r) {
-    const box = document.getElementById('pimpResult');
-    if (!box) return;
+  function checkProblemUpload(file, extensions, limit) {
+    if (!file) throw new Error('请先选择题目文件');
+    if (!extensions.some((ext) => file.name.toLowerCase().endsWith('.' + ext))) {
+      throw new Error(`请选择 ${extensions.map((ext) => '.' + ext).join(' 或 ')} 文件`);
+    }
+    if (!file.size || file.size > limit * 1024 * 1024) throw new Error(`文件须有内容，且不能超过 ${limit} MB`);
+  }
+
+  function showProblemImportResult(box, r) {
     const issues = r.issues || [];
     const kinds = { error: '<span class="badge err">失败</span>', skip: '<span class="badge">跳过</span>',
       warn: '<span class="badge warn">提醒</span>' };
     box.innerHTML = `
-      <div class="card" style="margin-top:18px">
+      <section class="card pimp-results">
         <div class="card-head"><h3>导入结果</h3><span class="small muted right">共读取 ${r.total} 份题面</span></div>
-        <div class="card-body" style="padding:16px 18px">
-          <div class="flex" style="gap:26px;flex-wrap:wrap">
-            <div class="stat"><b style="color:var(--green)">${r.created}</b><span>新增题目</span></div>
-            <div class="stat"><b style="color:var(--amber)">${r.skipped}</b><span>跳过</span></div>
-            <div class="stat"><b style="color:var(--blue)">${r.testcases}</b><span>测试点</span></div>
-            <div class="stat"><b>${r.issue_count}</b><span>需查看</span></div>
+        <div class="card-body">
+          <div class="pimp-result-counts">
+            <span class="badge ok">新增 ${r.created}</span><span class="badge">跳过 ${r.skipped}</span>
+            <span class="badge ${r.failed ? 'err' : ''}">失败 ${r.failed ?? r.total - r.created - r.skipped}</span>
+            <span class="small muted">${r.test_points ?? r.testcases} 个测试点 · ${r.blank_count ?? 0} 个按空计分的填空</span>
           </div>
-          ${(r.no_case || []).length ? `<p class="small" style="margin:12px 0 0;padding:9px 12px;background:var(--amber-soft);border-radius:8px">
-            ⚠️ 这些题目还没有测试数据，学生提交会无法评测：<b>${r.no_case.map(A.esc).join('、')}</b></p>` : ''}
+          ${(r.imported || []).length ? `<ul class="pimp-result-list" aria-label="已导入题目">${r.imported.map((p) => `<li>
+            <b>P${p.id} ${A.esc(p.title)}</b>
+            <div class="small muted">${A.esc(PROBLEM_IMPORT_KINDS[p.kind]?.title)} · ${p.blank_count ? `${p.blank_count} 个填空` :
+              p.test_points ? `${p.test_points} 个测试点` : '<span class="badge warn">待补测试数据</span>'}</div>
+          </li>`).join('')}</ul>` : ''}
+          ${issues.length ? `<ul class="pimp-result-list" aria-label="导入明细">${issues.map((item) => `<li>
+            <div class="pimp-result-counts">${kinds[item.kind] || A.esc(item.kind)} <b>${A.esc(item.title || '题目包')}</b></div>
+            <div class="small muted">${A.esc(item.reason)}</div>
+          </li>`).join('')}</ul>` : ''}
+          ${r.issue_count > issues.length ? `<p class="hint">另有 ${r.issue_count - issues.length} 条结果未显示。</p>` : ''}
         </div>
-        ${issues.length ? `<div class="table-wrap" style="border-top:1px solid var(--border)">
-          <table class="tbl"><thead><tr><th style="width:70px">序号</th><th style="width:200px">题目</th>
-            <th style="width:80px">类型</th><th>说明</th></tr></thead>
-            <tbody>${issues.map((i) => `<tr><td class="num small">${i.row}</td>
-              <td class="small">${A.esc(i.title || '—')}</td>
-              <td>${kinds[i.kind] || A.esc(i.kind)}</td>
-              <td class="small">${A.esc(i.reason)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-      </div>`;
-    if (box.scrollIntoView) box.scrollIntoView({ block: 'nearest' });
-  };
+      </section>`;
+    box.scrollIntoView({ block: 'nearest' });
+  }
 
   // ---------- 批量导入学生（Excel / CSV）
   V.importUsers = function () {

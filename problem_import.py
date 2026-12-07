@@ -32,7 +32,7 @@ MAX_TESTCASES = 2000
 ARCHIVE_SUFFIXES = ('.zip', '.rar')
 TEXT_SECTIONS = {'题目描述': 'description', '输入格式': 'input_desc', '输出格式': 'output_desc',
                  '提示': 'hint', '代码模板': 'code_template'}
-TEXT_FIELDS = {'difficulty', 'tags', 'source'}
+TEXT_FIELDS = {'difficulty', 'tags', 'source', 'score_mode'}
 NUMBER_FIELDS = {'time_limit': (100, 20000), 'memory_limit': (16, 1024)}
 BOOL_FIELDS = {'visible', 'contest_only'}
 SAMPLE_HEADING = re.compile(r'样例(输入|输出) ([0-9]{1,3})')
@@ -83,6 +83,8 @@ def _metadata(lines):
             value = [tag for tag in re.split(r'[,，、;\s]+', value) if tag]
             if len(value) > 8:
                 raise ImportProblem('标签最多 8 个')
+        elif key == 'score_mode' and value not in ('tests', 'blanks'):
+            raise ImportProblem('score_mode 须填写 tests（测试点计分）或 blanks（按空计分）')
         elif key == 'source' and len(value) > 40:
             raise ImportProblem('来源最多 40 个字符')
         values[key] = value

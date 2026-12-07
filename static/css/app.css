@@ -939,3 +939,45 @@ input[type=file].input::file-selector-button {
 input[type=file].input::file-selector-button:hover {
   border-color: var(--primary-line); color: var(--primary); background: var(--primary-soft);
 }
+
+/* ---------------- 题目导入 ---------------- */
+.problem-import [hidden] { display: none; }
+.pimp-fields, .pimp-group { border: 0; padding: 0; min-width: 0; margin: 0; }
+.pimp-group { margin-bottom: 16px; }
+.pimp-group legend { padding: 0; }
+.pimp-options, .pimp-files { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pimp-kinds { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pimp-choice {
+  display: flex; gap: 9px; align-items: flex-start; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; background: var(--bg-soft);
+}
+.pimp-choice:hover { border-color: var(--primary-line); }
+.pimp-choice.on { border-color: var(--primary-line); background: var(--primary-soft); }
+.pimp-choice:focus-within { box-shadow: 0 0 0 3px var(--focus-ring); }
+.pimp-choice input { accent-color: var(--primary-fill); flex: 0 0 auto; margin: 4px 0 0; }
+.pimp-choice b, .pimp-choice small { display: block; }
+.pimp-choice small { color: var(--text-2); margin-top: 2px; }
+.pimp-guide {
+  background: var(--bg-soft); border: 1px solid var(--border); border-radius: 10px;
+  padding: 12px 14px; margin-bottom: 16px; color: var(--text-2); font-size: 13px;
+}
+.pimp-guide p { margin: 0; }
+.pimp-links, .pimp-radio-row, .pimp-result-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.pimp-links { margin-top: 8px; }
+.pimp-links a { font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.pimp-batch-types { display: grid; gap: 6px; margin: 8px 0; }
+.pimp-batch-types div { display: grid; grid-template-columns: minmax(150px, 1fr) 3fr; gap: 8px; }
+.pimp-batch-types dt { color: var(--text); font-weight: 600; }
+.pimp-batch-types dd { margin: 0; }
+.pimp-example summary { cursor: pointer; width: fit-content; }
+.pimp-example pre { margin-top: 6px; }
+.pimp-duplicate { max-width: 240px; margin-bottom: 0; }
+.pimp-error { margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: var(--red-soft); color: var(--red); }
+.pimp-results { margin-top: 16px; }
+.pimp-result-list { list-style: none; padding: 0; margin: 10px 0 0; overflow-wrap: anywhere; }
+.pimp-result-list li { padding: 8px 0; border-top: 1px solid var(--border); }
+@media (max-width: 620px) {
+  .pimp-kinds, .pimp-files, .pimp-batch-types div { grid-template-columns: minmax(0, 1fr); }
+  .pimp-files { gap: 0; }
+  .pimp-batch-types div { gap: 2px; }
+}
