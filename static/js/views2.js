@@ -516,12 +516,14 @@
 
   // ---------- 题目管理
   V.adProblems = async function () {
-    const d = await A.get('/api/problems?page_size=500');
     const box = document.getElementById('adBody');
+    const d = await A.get('/api/problems?page_size=500');
+    if (!box?.isConnected) return;
     box.innerHTML = `
-      <div class="flex" style="margin-bottom:14px">
+      <div class="flex" style="margin-bottom:14px;flex-wrap:wrap">
         <span class="small muted">共 ${d.total} 道题（含隐藏与比赛题）</span>
-        <div class="right flex" style="gap:8px">
+        <div class="right flex" style="gap:8px;flex-wrap:wrap">
+          <button class="btn btn-sm" onclick="V.manageProblemTags()">管理标签</button>
           <button class="btn btn-sm" onclick="V.importProblems()">批量导入题目</button>
           <button class="btn btn-primary btn-sm" onclick="V.adminNewProblem()">+ 新建题目</button>
         </div>
@@ -547,6 +549,87 @@
       </table></div></div>`;
   };
 
+  V.manageProblemTags = async function (selected = '') {
+    const url = '/api/admin/problem-tags';
+    try {
+      const tags = await A.get(url);
+      const groups = new Map();
+      for (const tag of tags) {
+        if (!groups.has(tag.category)) groups.set(tag.category, []);
+        groups.get(tag.category).push(tag);
+      }
+      const modal = A.modal({
+        title: '管理题目标签',
+        body: `<form id="problemTagForm">
+          <div class="field"><label class="label" for="problemTagChoice">选择标签</label>
+            <select class="select" id="problemTagChoice" name="id">
+              <option value="">新增标签</option>
+              ${Array.from(groups, ([category, items]) => `<optgroup label="${A.esc(category || '未分类')}">
+                ${items.map((tag) => `<option value="${tag.id}" ${tag.id === selected ? 'selected' : ''}>${A.esc(tag.name)}</option>`).join('')}
+              </optgroup>`).join('')}
+            </select></div>
+          <div class="form-grid">
+            <div class="field"><label class="label" for="problemTagName">标签名称</label>
+              <input class="input" id="problemTagName" name="name" required maxlength="40"></div>
+            <div class="field"><label class="label" for="problemTagCategory">分类</label>
+              <input class="input" id="problemTagCategory" name="category" list="problemTagCategories" maxlength="40" placeholder="未分类">
+              <datalist id="problemTagCategories">${Array.from(groups.keys()).filter(Boolean).map((category) =>
+                `<option value="${A.esc(category)}"></option>`).join('')}</datalist>
+            </div>
+          </div>
+        </form>`,
+        footer: `<button class="btn btn-ghost" id="deleteProblemTag" style="color:#dc2626" hidden>删除标签</button>
+          <button class="btn" onclick="App.closeModal()">关闭</button>
+          <button class="btn btn-primary" id="saveProblemTag" type="submit" form="problemTagForm">保存</button>`,
+      });
+      const form = modal.querySelector('#problemTagForm');
+      const { id, name, category } = form.elements;
+      const save = modal.querySelector('#saveProblemTag');
+      const remove = modal.querySelector('#deleteProblemTag');
+      function selectTag() {
+        const tag = tags.find((item) => item.id === Number(id.value));
+        name.value = tag?.name || '';
+        category.value = tag?.category || '';
+        remove.hidden = !tag;
+      }
+      async function refresh(message) {
+        await A.refreshMeta();
+        A.toast(message);
+        if (A.route === '/admin' && V.adminTab === 'problems') await V.adProblems();
+      }
+      id.addEventListener('change', selectTag);
+      selectTag();
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const tagId = Number(id.value);
+        const payload = { name: name.value, category: category.value };
+        save.disabled = true;
+        remove.disabled = true;
+        try {
+          const result = tagId ? await A.put(`${url}/${tagId}`, payload) : await A.post(url, payload);
+          await refresh('标签已保存');
+          if (modal.isConnected) await V.manageProblemTags(tagId || result.id);
+        } catch (e) { A.toast(e.message, 'err'); }
+        finally { save.disabled = false; remove.disabled = false; }
+      });
+      remove.addEventListener('click', async () => {
+        const tag = tags.find((item) => item.id === Number(id.value));
+        if (!tag) return;
+        if (!(await A.confirm(`确定从题库移除标签「${A.esc(tag.name)}」？`, { danger: true, okText: '删除' }))) {
+          V.manageProblemTags(tag.id);
+          return;
+        }
+        try {
+          await A.del(`${url}/${tag.id}`);
+          await refresh('标签已删除');
+          if (A.route === '/admin' && V.adminTab === 'problems' && !document.querySelector('#modalRoot .modal')) {
+            await V.manageProblemTags();
+          }
+        } catch (e) { A.toast(e.message, 'err'); }
+      });
+    } catch (e) { A.toast(e.message, 'err'); }
+  };
+
   V.adminDelProblem = async function (id) {
     if (!(await A.confirm('删除题目会同时删除测试数据，确定吗？', { danger: true, okText: '删除' }))) return;
     await A.del('/api/admin/problems/' + id);
@@ -556,7 +639,7 @@
   // ---------- 题目表单
   V.adminNewProblem = function () {
     V.pf = {
-      id: null, title: '', difficulty: '入门', tags: [], time_limit: 1000, memory_limit: 256,
+      id: null, title: '', difficulty: A.meta.difficulties[0], tags: [], time_limit: 1000, memory_limit: 256,
       visible: true, contest_only: false, description: '', input_desc: '', output_desc: '',
       hint: '', source: '', templated: false, code_template: '',
       score_mode: 'tests', blank_keys: [],
@@ -592,11 +675,16 @@
     });
   };
 
+  function problemTagPicker(tags) {
+    return `<select class="select" id="problemTagAdd" onchange="V.pfChangeTags(this.value)">
+      <option value="">添加标签</option>${A.tagOptions('', tags)}</select>
+      ${tags.map((tag, i) => `<button type="button" class="btn btn-sm" onclick="V.pfChangeTags('', ${i})"
+        aria-label="移除标签 ${A.esc(tag)}">${A.esc(tag)} ×</button>`).join('')}`;
+  }
+
   V.problemFormHtml = function () {
     const f = V.pf;
     const byBlank = f.templated && f.score_mode === 'blanks';
-    const diffs = (A.meta && A.meta.difficulties) || [];
-    const tags = (A.meta && A.meta.tags) || [];
     return `
       <div class="form-grid">
         <div class="field"><label class="label">标题 <span class="req">*</span></label>
@@ -604,7 +692,7 @@
         <div class="form-grid">
           <div class="field"><label class="label">难度</label>
             <select class="select" onchange="V.pf.difficulty=this.value">
-              ${diffs.map((d) => `<option ${d === f.difficulty ? 'selected' : ''}>${d}</option>`).join('')}
+              ${A.diffOptions(f.difficulty)}
             </select></div>
           <div class="field"><label class="label">来源</label>
             <input class="input" value="${A.esc(f.source)}" placeholder="如：课后练习" oninput="V.pf.source=this.value"></div>
@@ -616,11 +704,8 @@
         <div class="field"><label class="label">内存限制 (MB)</label>
           <input class="input" type="number" value="${f.memory_limit}" oninput="V.pf.memory_limit=+this.value"></div>
       </div>
-      <div class="field"><label class="label">标签</label>
-        <div class="flex" style="gap:6px;flex-wrap:wrap">
-          ${tags.map((t) => `<span class="chip ${f.tags.includes(t) ? 'on' : ''}" data-tag="${A.esc(t)}"
-            onclick="V.pfToggleTag(this)">${A.esc(t)}</span>`).join('')}
-        </div></div>
+      <div class="field"><label class="label" for="problemTagAdd">标签</label>
+        <div class="problem-tag-picker" id="problemTagPicker">${problemTagPicker(f.tags)}</div></div>
       <div class="flex" style="gap:18px;margin-bottom:14px">
         <label class="check"><input type="checkbox" ${f.visible ? 'checked' : ''}
           onchange="V.pf.visible=this.checked"> 公开到题库</label>
@@ -694,11 +779,17 @@
       </div>`}`;
   };
 
-  V.pfToggleTag = function (el) {
-    const t = el.dataset.tag;
-    const i = V.pf.tags.indexOf(t);
-    if (i >= 0) V.pf.tags.splice(i, 1); else V.pf.tags.push(t);
-    el.classList.toggle('on');
+  V.pfChangeTags = function (tag, index) {
+    const tags = V.pf.tags;
+    if (tag) {
+      if (tags.length >= 8) {
+        document.getElementById('problemTagAdd').value = '';
+        return A.toast('每道题最多添加 8 个标签', 'err');
+      }
+      if (!tags.includes(tag)) tags.push(tag);
+    } else if (Number.isInteger(index)) tags.splice(index, 1);
+    document.getElementById('problemTagPicker').innerHTML = problemTagPicker(tags);
+    document.getElementById('problemTagAdd').focus();
   };
   V.pfAddSample = function () { V.pf.samples.push({ input: '', output: '' }); V.refreshPf(); };
   V.pfDelSample = function (i) { V.pf.samples.splice(i, 1); if (!V.pf.samples.length) V.pf.samples.push({ input: '', output: '' }); V.refreshPf(); };
@@ -1252,8 +1343,9 @@
       title: '批量导入题目',
       size: 'lg',
       body: `
-        <div class="flex">
+        <div class="flex" style="flex-wrap:wrap;margin-bottom:8px">
           <a class="btn btn-sm" href="/api/admin/problems/template.md" download>下载单题 .md 模板</a>
+          <a class="btn btn-sm" href="/api/admin/problems/sample-fill.zip" download>下载填空样板题 .zip</a>
         </div>
         <p class="small muted">Markdown 文件名即题目标题。批量导入时，把「题目标题.md」和可选的同名测试包直接放在 ZIP 或 RAR 的根目录。测试包内按文件名配对 .in 和 .out。</p>
         <div class="field" style="margin-top:16px">
@@ -1996,7 +2088,7 @@
       ((sec && sec.by_ip) || []).filter((x) => x.locked)
         .map((x) => ({ kind: 'ip', key: x.ip, fails: x.fails, last: x.last }))
     );
-    const cols = ['入门', '普及-', '普及/提高-', '普及+/提高', '提高+/省选-', '省选/NOI-', 'NOI/NOI+'];
+    const cols = A.meta.difficulties;
     const box = document.getElementById('adBody');
     box.innerHTML = `
       <div class="grid grid-2">
@@ -2021,7 +2113,7 @@
           <div class="card-body">
             <div class="hint" style="margin-bottom:10px">首次通过某难度题目时发放的积分：</div>
             ${cols.map((d, i) => `<div class="kv" style="align-items:center">
-              <span>${d}</span>
+              <span>${A.diffBadge(d)}</span>
               <input class="input" style="width:90px;height:30px" type="number"
                 id="dp${i}" value="${(s.difficulty_points || {})[d] || 0}">
             </div>`).join('')}
@@ -2137,7 +2229,7 @@
   };
 
   V.savePointRules = async function () {
-    const cols = ['入门', '普及-', '普及/提高-', '普及+/提高', '提高+/省选-', '省选/NOI-', 'NOI/NOI+'];
+    const cols = A.meta.difficulties;
     const dp = {};
     cols.forEach((d, i) => { dp[d] = parseInt(document.getElementById('dp' + i).value, 10) || 0; });
     try {

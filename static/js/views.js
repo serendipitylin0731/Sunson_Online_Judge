@@ -11,7 +11,7 @@
       ${sub ? `<p>${A.esc(sub)}</p>` : ''}</div>`;
   }
 
-  function pager(total, page, size, fn) {
+  function pager(total, page, size, fn, jump = false) {
     const pages = Math.max(1, Math.ceil(total / size));
     if (pages <= 1) return `<div class="pager"><span class="info">共 ${total} 条</span></div>`;
     let btns = '';
@@ -21,7 +21,12 @@
       <button ${page <= 1 ? 'disabled' : ''} onclick="${fn}(${page - 1})">上一页</button>
       ${btns}
       <button ${page >= pages ? 'disabled' : ''} onclick="${fn}(${page + 1})">下一页</button>
-      <span class="info">共 ${total} 条</span></div>`;
+      <span class="info">共 ${total} 条${jump ? ` · ${pages} 页` : ''}</span>
+      ${jump ? `<form class="pager-jump" onsubmit="event.preventDefault(); ${fn}(this.elements.page.valueAsNumber)">
+        <input class="input" name="page" type="number" inputmode="numeric" min="1" max="${pages}" step="1"
+          value="${page}" aria-label="目标页码" required>
+        <button type="submit">跳转</button>
+      </form>` : ''}</div>`;
   }
 
   // ============================================================ 首页
@@ -78,6 +83,7 @@
 
   // ============================================================ 题库
   V.pState = { keyword: '', difficulty: '', tag: '', page: 1 };
+  let problemListRequest = 0;
 
   function statusDot(s) {
     if (s === 'AC') return '<span class="st-cell ac">✓</span>';
@@ -88,8 +94,10 @@
   V.problems = async function () {
     A.setCrumb([{ t: '题库' }]);
     const st = V.pState;
-    const diffs = (A.meta && A.meta.difficulties) || [];
-    const tags = (A.meta && A.meta.tags) || [];
+    if (st.tag && !A.meta.tags.includes(st.tag)) {
+      st.tag = '';
+      st.page = 1;
+    }
     view().innerHTML = `
       <div class="page-head">
         <div><h1>题库</h1><p>共收录 ${(A.meta && A.meta.stats.problems) || 0} 道公开题目，支持按难度和标签筛选</p></div>
@@ -107,15 +115,15 @@
               <input class="input" id="kw" placeholder="搜索题号或标题…" value="${A.esc(st.keyword)}"
                 oninput="V.pDebounce()" onkeydown="if(event.key==='Enter')V.pFilter()">
             </div>
-            <select class="select" id="df" style="width:150px" onchange="V.pFilter()">
+            <select class="select" id="df" style="width:150px" aria-label="难度筛选" onchange="V.pFilter()">
               <option value="">全部难度</option>
-              ${diffs.map((d) => `<option ${d === st.difficulty ? 'selected' : ''}>${d}</option>`).join('')}
+              ${A.diffOptions(st.difficulty)}
+            </select>
+            <select class="select" id="pTagFilter" style="width:160px" aria-label="标签筛选" onchange="V.pFilter()">
+              <option value="">全部标签</option>
+              ${A.tagOptions(st.tag)}
             </select>
             <button class="btn btn-ghost btn-sm" onclick="V.pReset()">清空筛选</button>
-          </div>
-          <div class="flex" style="gap:6px;flex-wrap:wrap;margin-top:12px">
-            <span class="small muted" style="margin-right:2px">标签</span>
-            ${tags.map((t) => `<span class="chip ${st.tag === t ? 'on' : ''}" onclick="V.pTag('${t}')">${t}</span>`).join('')}
           </div>
         </div>
       </div>
@@ -129,23 +137,22 @@
     V._pt = setTimeout(() => V.pFilter(), 320);
   };
   V.pFilter = function () {
+    clearTimeout(V._pt);
     const kw = document.getElementById('kw');
-    const df = document.getElementById('df');
-    V.pState.keyword = kw ? kw.value.trim() : '';
-    V.pState.difficulty = df ? df.value : '';
+    if (!kw) return;
+    V.pState.keyword = kw.value.trim();
+    V.pState.difficulty = document.getElementById('df').value;
+    V.pState.tag = document.getElementById('pTagFilter').value;
     V.pState.page = 1;
     V.loadProblems();
   };
-  V.pTag = function (t) {
-    V.pState.tag = V.pState.tag === t ? '' : t;
-    V.pState.page = 1;
-    V.problems();
-  };
   V.pReset = function () {
+    clearTimeout(V._pt);
     V.pState = { keyword: '', difficulty: '', tag: '', page: 1 };
     V.problems();
   };
   V.pPage = function (p) {
+    if (!Number.isSafeInteger(p) || p < 1 || p === V.pState.page) return;
     V.pState.page = p;
     V.loadProblems();
   };
@@ -170,12 +177,27 @@
     const st = V.pState;
     const box = document.getElementById('plist');
     if (!box) return;
+    const request = ++problemListRequest;
     box.innerHTML = '<div style="padding:40px;text-align:center;color:#9aa3b5">加载中…</div>';
     const qs = new URLSearchParams({ page: st.page, page_size: 20 });
     if (st.keyword) qs.set('keyword', st.keyword);
     if (st.difficulty) qs.set('difficulty', st.difficulty);
     if (st.tag) qs.set('tag', st.tag);
-    const d = await A.get('/api/problems?' + qs.toString());
+    let d;
+    try {
+      d = await A.get('/api/problems?' + qs.toString());
+      if (request !== problemListRequest || !box.isConnected) return;
+      const lastPage = Math.max(1, Math.ceil(d.total / d.page_size));
+      if (d.page > lastPage) {
+        st.page = lastPage;
+        return V.loadProblems();
+      }
+    } catch (e) {
+      if (request === problemListRequest && box.isConnected) {
+        box.innerHTML = emptyBox('题目加载失败', e.message);
+      }
+      return;
+    }
     V._plist = d.items;
     if (!d.items.length) {
       box.innerHTML = emptyBox('没有匹配的题目', '换个关键词或难度试试', '🔍');
@@ -214,7 +236,7 @@
           </tbody>
         </table>
       </div>
-      ${pager(d.total, d.page, d.page_size, 'V.pPage')}`;
+      ${pager(d.total, d.page, d.page_size, 'V.pPage', true)}`;
   };
 
   // ============================================================ 题目详情

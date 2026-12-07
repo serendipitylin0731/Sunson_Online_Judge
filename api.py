@@ -331,6 +331,10 @@ def recover_pending():
 # =====================================================================
 # 元信息 / 统计
 # =====================================================================
+def _problem_tags(conn):
+    return db.rows(conn.execute("SELECT id,name,category FROM problem_tags ORDER BY category='',category,name"))
+
+
 def site_meta(conn, signed_in):
     st = db.all_settings(conn)
     settings = {
@@ -351,10 +355,15 @@ def site_meta(conn, signed_in):
     }
     anns = db.rows(conn.execute(
         'SELECT id,title,content,pinned,created_at FROM announcements ORDER BY pinned DESC, id DESC LIMIT 6'))
+    tags = _problem_tags(conn)
+    groups = {}
+    for tag in tags:
+        groups.setdefault(tag['category'] or '未分类', []).append(tag['name'])
     return {
         'settings': settings,
         'difficulties': db.DIFFICULTIES,
-        'tags': db.ALL_TAGS,
+        'tags': [tag['name'] for tag in tags],
+        'tag_groups': [{'name': category, 'tags': names} for category, names in groups.items()],
         'stats': stats,
         'announcements': anns,
         'levels': [{'threshold': t, 'name': n} for t, n in db.LEVELS],
@@ -568,6 +577,10 @@ def api_change_password(req):
 # =====================================================================
 # 题库
 # =====================================================================
+PROBLEM_TAG_MATCH = ("EXISTS (SELECT 1 FROM json_each("
+                     "CASE WHEN json_valid(p.tags) THEN p.tags ELSE '[]' END) AS tag WHERE tag.value=?)")
+
+
 @route('GET', r'/api/problems', auth='user')
 def api_problems(req):
     q = req.query
@@ -581,10 +594,10 @@ def api_problems(req):
         params += ['%' + kw + '%', int(kw) if kw.isdigit() else -1]
     if q.get('difficulty'):
         where.append('p.difficulty = ?')
-        params.append(q['difficulty'])
+        params.append(db.normalize_difficulty(q['difficulty']))
     if q.get('tag'):
-        where.append('p.tags LIKE ?')
-        params.append('%' + q['tag'] + '%')
+        where.append(PROBLEM_TAG_MATCH)
+        params.append(q['tag'])
     sql_where = ('WHERE ' + ' AND '.join(where)) if where else ''
     with db.get_conn() as conn:
         total = db.one(conn.execute('SELECT COUNT(*) c FROM problems p ' + sql_where, params))['c']
@@ -1527,10 +1540,60 @@ def api_admin_problem_get(req):
         return p
 
 
+@route('GET', r'/api/admin/problem-tags', auth='admin')
+def api_admin_problem_tags(req):
+    with db.get_conn() as conn:
+        return _problem_tags(conn)
+
+
+def _tag_fields(body):
+    name, category = body.get('name'), body.get('category', '')
+    need(isinstance(name, str) and 1 <= len(name.strip()) <= 40, '标签名称须为 1–40 个字符')
+    need(isinstance(category, str) and len(category.strip()) <= 40, '分类名称最多 40 个字符')
+    category = category.strip()
+    return name.strip(), '' if category == '未分类' else category
+
+
+@route('POST', r'/api/admin/problem-tags', auth='admin')
+def api_admin_problem_tag_create(req):
+    name, category = _tag_fields(req.body)
+    with db.get_conn() as conn:
+        cur = conn.execute('INSERT INTO problem_tags(name,category) VALUES(?,?) ON CONFLICT(name) DO NOTHING',
+                           (name, category))
+        need(cur.rowcount, '标签名称已存在', 409)
+        return {'id': cur.lastrowid}
+
+
+@route('PUT', r'/api/admin/problem-tags/(\d+)', auth='admin')
+@route('DELETE', r'/api/admin/problem-tags/(\d+)', auth='admin')
+def api_admin_problem_tag_change(req):
+    tag_id = int(req.params[0])
+    with db.get_conn() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        current = db.one(conn.execute('SELECT name FROM problem_tags WHERE id=?', (tag_id,)))
+        need(current, '标签不存在', 404)
+        old_name = current['name']
+        if req.method == 'DELETE':
+            conn.execute('DELETE FROM problem_tags WHERE id=?', (tag_id,))
+            new_name = None
+        else:
+            new_name, category = _tag_fields(req.body)
+            duplicate = conn.execute('SELECT id FROM problem_tags WHERE name=? AND id<>?', (new_name, tag_id))
+            need(not duplicate.fetchone(), '标签名称已存在', 409)
+            conn.execute('UPDATE problem_tags SET name=?,category=? WHERE id=?', (new_name, category, tag_id))
+        if new_name != old_name:
+            problems = db.rows(conn.execute('SELECT id,tags FROM problems p WHERE ' + PROBLEM_TAG_MATCH, (old_name,)))
+            for p in problems:
+                names = (new_name if tag == old_name else tag for tag in jl(p['tags'], []))
+                tags = list(dict.fromkeys(tag for tag in names if isinstance(tag, str)))
+                conn.execute('UPDATE problems SET tags=? WHERE id=?', (json.dumps(tags, ensure_ascii=False), p['id']))
+        return {'ok': True}
+
+
 def _problem_payload(b):
     title = (b.get('title') or '').strip()
     need(1 <= len(title) <= 80, '标题长度需为 1-80 字')
-    diff = b.get('difficulty') or '入门'
+    diff = db.normalize_difficulty(b.get('difficulty') or db.DIFFICULTIES[0])
     need(diff in db.DIFFICULTIES, '难度值不合法')
     try:
         template = code_template.validate(b.get('code_template', ''))
@@ -1549,7 +1612,9 @@ def _problem_payload(b):
                 keys.append(list(dict.fromkeys(a.strip() for a in alternatives)))
     except code_template.TemplateError as exc:
         raise ApiError(str(exc)) from None
-    tags = [t for t in (b.get('tags') or []) if isinstance(t, str)][:8]
+    raw_tags = b.get('tags') or []
+    need(isinstance(raw_tags, list), '标签格式不正确')
+    tags = list(dict.fromkeys(t.strip() for t in raw_tags if isinstance(t, str) and t.strip()))[:8]
     samples = []
     for s in (b.get('samples') or [])[:10]:
         samples.append({'input': str(s.get('input', '')), 'output': str(s.get('output', ''))})
@@ -1584,6 +1649,7 @@ def _insert_problem(conn, d, tcs, user_id):
          d['memory_limit'], d['visible'], d['contest_only'], d['code_template'],
          d['score_mode'], d['blank_keys'], user_id, db.now_str()))
     pid = cur.lastrowid
+    db.register_problem_tags(conn, jl(d['tags'], []))
     conn.executemany('INSERT INTO testcases(problem_id,input,output,ordinal) VALUES(?,?,?,?)',
                      ((pid, t['input'], t['output'], i) for i, t in enumerate(tcs)))
     return pid
@@ -1613,6 +1679,7 @@ def api_admin_problem_update(req):
              d['output_desc'], d['samples'], d['hint'], d['source'], d['time_limit'],
              d['memory_limit'], d['visible'], d['contest_only'],
              d['code_template'], d['score_mode'], d['blank_keys'], pid))
+        db.register_problem_tags(conn, jl(d['tags'], []))
         if 'testcases' in req.body:
             conn.execute('DELETE FROM testcases WHERE problem_id=?', (pid,))
             for i, t in enumerate(tcs):
@@ -1914,6 +1981,14 @@ def api_admin_problem_markdown_template(req):
     template = Path(db.BASE_DIR) / 'templates' / '题目标题.md'
     return RawResponse(template.read_bytes(), 'text/markdown; charset=utf-8', {
         'Content-Disposition': "attachment; filename=problem_template.md; filename*=UTF-8''" + quote(template.name),
+    })
+
+
+@route('GET', r'/api/admin/problems/sample-fill\.zip', auth='admin')
+def api_admin_problem_fill_sample(req):
+    sample = Path(db.BASE_DIR) / 'templates' / '统计偶数的个数-填空样板.zip'
+    return RawResponse(sample.read_bytes(), 'application/zip', {
+        'Content-Disposition': "attachment; filename=fill_in_sample.zip; filename*=UTF-8''" + quote(sample.name),
     })
 
 

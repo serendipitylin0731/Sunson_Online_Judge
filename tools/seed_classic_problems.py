@@ -136,6 +136,7 @@ def write_db(problems, cases_map):
                  json_dumps([{'input': p.sample[0], 'output': p.sample[1]}]),
                  p.hint, p.src[:40], p.tl, p.ml, admin, db.now_str()))
             pid = cur.lastrowid
+            db.register_problem_tags(conn, p.tags)
             for i, c in enumerate(cases_map[p.title]):
                 conn.execute('INSERT INTO testcases(problem_id,input,output,ordinal) VALUES(?,?,?,?)',
                              (pid, c['input'], c['output'], i))
@@ -210,6 +211,8 @@ def main():
     args = ap.parse_args()
 
     problems = list(ALL)
+    for p in problems:
+        p.diff = db.normalize_difficulty(p.diff)
     if args.only:
         problems = [p for p in problems if args.only in p.title]
     print('待处理题目：%d 道' % len(problems))

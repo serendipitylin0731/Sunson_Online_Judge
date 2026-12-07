@@ -397,14 +397,11 @@ table.tbl td.center, table.tbl th.center { text-align: center; }
 .tag:hover { background: #eceffa; color: var(--primary); }
 
 .diff { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
-.diff::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .diff-0 { color: #64748b; }
 .diff-1 { color: #16a34a; }
 .diff-2 { color: #0284c7; }
 .diff-3 { color: #d97706; }
-.diff-4 { color: #7c3aed; }
-.diff-5 { color: #db2777; }
-.diff-6 { color: #dc2626; }
+.diff-4 { color: #dc2626; }
 
 .chip {
   display: inline-flex; align-items: center; gap: 6px;
@@ -702,7 +699,7 @@ pre.code .ln { color: #b8bfd0; user-select: none; display: inline-block; width: 
 .flex-1 { flex: 1; }
 .right { margin-left: auto; }
 .tag-list { display: flex; flex-wrap: wrap; gap: 4px 0; }
-.pager { display: flex; gap: 6px; align-items: center; justify-content: center; padding: 16px 0 4px; }
+.pager { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; padding: 16px 10px 8px; }
 .pager button {
   min-width: 32px; height: 32px; padding: 0 9px; border-radius: 8px;
   border: 1px solid var(--border-strong); background: #fff; color: var(--text-2);
@@ -712,6 +709,11 @@ pre.code .ln { color: #b8bfd0; user-select: none; display: inline-block; width: 
 .pager button.on { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
 .pager button:disabled { opacity: .45; cursor: not-allowed; }
 .pager .info { color: var(--muted); font-size: 12.5px; margin: 0 8px; }
+.pager-jump { display: flex; align-items: center; gap: 6px; }
+.pager-jump .input { width: 72px; height: 32px; }
+.problem-tag-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.problem-tag-picker .select { width: auto; min-width: 140px; max-width: 100%; }
+#deleteProblemTag[hidden] { display: none; }
 .list-item { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid #f4f6fa; }
 .list-item:last-child { border-bottom: 0; }
 .list-item .ico {

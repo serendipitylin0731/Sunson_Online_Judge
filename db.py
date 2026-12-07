@@ -16,17 +16,23 @@ DB_PATH = os.path.join(DATA_DIR, 'oj.db')
 RUN_DIR = os.path.join(DATA_DIR, 'run')
 BACKUP_DIR = os.path.join(DATA_DIR, 'backup')
 
-DIFFICULTIES = ['入门', '普及-', '普及/提高-', '普及+/提高', '提高+/省选-', '省选/NOI-', 'NOI/NOI+']
-
 DIFF_POINTS = {
-    '入门': 5,
-    '普及-': 8,
-    '普及/提高-': 12,
-    '普及+/提高': 18,
-    '提高+/省选-': 25,
-    '省选/NOI-': 40,
-    'NOI/NOI+': 60,
+    '水题': 5,
+    '简单': 8,
+    '常规': 12,
+    '难': 25,
+    '爆炸': 60,
 }
+DIFFICULTIES = list(DIFF_POINTS)
+# 合档时，排在前面的旧难度优先提供首杀积分设置。
+LEGACY_DIFFICULTIES = {
+    '入门': '水题', '普及-': '简单', '普及/提高-': '常规', '普及+/提高': '常规',
+    '提高+/省选-': '难', 'NOI/NOI+': '爆炸', '省选/NOI-': '爆炸',
+}
+
+
+def normalize_difficulty(value):
+    return LEGACY_DIFFICULTIES.get(value, value) if isinstance(value, str) else value
 
 STATUS_TEXT = {
     'PD': '等待评测',
@@ -41,9 +47,15 @@ STATUS_TEXT = {
     'SE': '系统错误',
 }
 
-ALL_TAGS = ['模拟', '字符串', '排序', '数学', '枚举', '递推', '递归', '贪心', '二分',
-            '前缀和', '差分', '双指针', '栈', '队列', '搜索', '动态规划', '图论',
-            '最短路', '并查集', '数论', '高精度', '哈希', '树', '分治', '思维']
+DEFAULT_TAG_GROUPS = {
+    '基础编程': ('模拟', '字符串', '枚举', '思维'),
+    '算法技巧': ('排序', '贪心', '二分', '前缀和', '差分', '双指针', '搜索', '分治'),
+    '递推与动态规划': ('递推', '递归', '动态规划'),
+    '数据结构': ('栈', '队列', '并查集', '哈希', '树'),
+    '图论': ('图论', '最短路'),
+    '数学': ('数学', '数论', '高精度'),
+}
+ALL_TAGS = [tag for tags in DEFAULT_TAG_GROUPS.values() for tag in tags]
 
 
 def now_str(ts=None):
@@ -131,7 +143,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS problems (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
-    difficulty TEXT NOT NULL DEFAULT '入门',
+    difficulty TEXT NOT NULL DEFAULT '水题',
     tags TEXT NOT NULL DEFAULT '[]',
     description TEXT NOT NULL DEFAULT '',
     input_desc TEXT NOT NULL DEFAULT '',
@@ -148,6 +160,12 @@ CREATE TABLE IF NOT EXISTS problems (
     blank_keys TEXT NOT NULL DEFAULT '[]',
     created_by INTEGER,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS problem_tags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    category TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS testcases (
@@ -424,6 +442,36 @@ def migrate(conn):
             SELECT RAISE(ABORT, '导入的姓名不可修改');
         END
     """)
+    conn.executemany('UPDATE problems SET difficulty=? WHERE difficulty=?',
+                     ((current, old) for old, current in LEGACY_DIFFICULTIES.items()))
+    old_points = get_setting(conn, 'difficulty_points')
+    if old_points:
+        try:
+            points = json.loads(old_points)
+        except ValueError:
+            points = None
+        if isinstance(points, dict):
+            migrated = {}
+            for old, current in LEGACY_DIFFICULTIES.items():
+                if old in points:
+                    migrated.setdefault(current, points[old])
+            migrated = {d: points.get(d, migrated.get(d, DIFF_POINTS[d])) for d in DIFFICULTIES}
+            if migrated != points:
+                set_setting(conn, 'difficulty_points', json.dumps(migrated, ensure_ascii=False))
+    if not get_setting(conn, 'problem_tags_initialized'):
+        conn.executemany('INSERT OR IGNORE INTO problem_tags(name,category) VALUES(?,?)',
+                         ((tag, category) for category, tags in DEFAULT_TAG_GROUPS.items() for tag in tags))
+        conn.execute("""
+            INSERT OR IGNORE INTO problem_tags(name)
+            SELECT DISTINCT tag.value FROM problems p, json_each(
+                CASE WHEN json_valid(p.tags) THEN p.tags ELSE '[]' END
+            ) AS tag WHERE tag.type='text' AND trim(tag.value)<>''
+        """)
+        set_setting(conn, 'problem_tags_initialized', '1')
+
+
+def register_problem_tags(conn, tags):
+    conn.executemany('INSERT OR IGNORE INTO problem_tags(name) VALUES(?)', ((tag,) for tag in tags))
 
 
 def backup_db(keep=7, min_interval_hours=24):
@@ -576,7 +624,7 @@ def award_points(conn, user_id, delta, reason, ref_type='', ref_id=0):
 SEED_PROBLEMS = [
     {
         'title': 'A + B Problem',
-        'difficulty': '入门',
+        'difficulty': '水题',
         'tags': ['模拟', '数学'],
         'description': '输入两个整数 $a$ 和 $b$，输出它们的和。\n\n这是最经典的入门题，用来熟悉平台的提交与评测流程。注意：**只输出结果，不要输出任何多余的文字。**',
         'input_desc': '一行两个整数 $a, b$，用空格隔开。\n\n$|a|, |b| \\le 10^9$',
@@ -590,7 +638,7 @@ SEED_PROBLEMS = [
     },
     {
         'title': '回文串判定',
-        'difficulty': '普及-',
+        'difficulty': '简单',
         'tags': ['字符串', '双指针'],
         'description': '给定一个由小写字母组成的字符串 $s$，判断它是否为回文串。\n\n回文串指正着读和倒着读完全相同的字符串，例如 `level`、`noon`、`a`。',
         'input_desc': '一行一个字符串 $s$，长度不超过 $10^5$，只含小写字母。',
@@ -605,7 +653,7 @@ SEED_PROBLEMS = [
     },
     {
         'title': '统计素数个数',
-        'difficulty': '普及/提高-',
+        'difficulty': '常规',
         'tags': ['数学', '数论', '枚举'],
         'description': '给定正整数 $n$，统计不超过 $n$ 的素数有多少个。\n\n例如 $n = 10$，不超过 10 的素数有 $2, 3, 5, 7$，共 4 个。\n\n提示：朴素枚举会超时，请使用**埃拉托斯特尼筛法**。',
         'input_desc': '一行一个正整数 $n$（$1 \\le n \\le 10^7$）。',
@@ -619,7 +667,7 @@ SEED_PROBLEMS = [
     },
     {
         'title': '斐波那契数列（取模）',
-        'difficulty': '普及/提高-',
+        'difficulty': '常规',
         'tags': ['递推', '数学'],
         'description': '斐波那契数列定义为：$F_1 = 1, F_2 = 1, F_n = F_{n-1} + F_{n-2}\\ (n \\ge 3)$。\n\n给定 $n$，求 $F_n \\bmod (10^9 + 7)$。',
         'input_desc': '一行一个正整数 $n$（$1 \\le n \\le 10^6$）。',
@@ -632,7 +680,7 @@ SEED_PROBLEMS = [
     },
     {
         'title': '单词计数',
-        'difficulty': '入门',
+        'difficulty': '水题',
         'tags': ['字符串', '模拟'],
         'description': '给定一行英文文本，统计其中有多少个单词。单词之间用一个或多个空格分隔，行首行尾可能有空格。',
         'input_desc': '一行文本，长度不超过 $10^5$，只含英文字母和空格。',

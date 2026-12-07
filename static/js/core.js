@@ -66,10 +66,22 @@
     const s = STATUS[st] || [st || '未知', 'ce'];
     return `<span class="badge ${s[1]}">${esc(s[0])}</span>`;
   }
+  const DIFFICULTY_ICONS = ['💧', '🌱', '⚙️', '🔥', '💥'];
   function diffBadge(d) {
-    const list = (App.meta && App.meta.difficulties) || ['入门', '普及-', '普及/提高-', '普及+/提高', '提高+/省选-', '省选/NOI-', 'NOI/NOI+'];
-    const i = list.indexOf(d);
-    return `<span class="diff diff-${i < 0 ? 0 : i}">${esc(d || '未定级')}</span>`;
+    const i = (App.meta?.difficulties || []).indexOf(d);
+    const mark = DIFFICULTY_ICONS[i];
+    return `<span class="diff diff-${Math.max(0, i)}">${mark ? `<span aria-hidden="true">${mark}</span>` : ''}${esc(d || '未定级')}</span>`;
+  }
+  function diffOptions(selected) {
+    return (App.meta?.difficulties || []).map((d, i) =>
+      `<option value="${esc(d)}" ${d === selected ? 'selected' : ''}>${DIFFICULTY_ICONS[i]} ${esc(d)}</option>`).join('');
+  }
+  function tagOptions(selected, excluded = []) {
+    return (App.meta?.tag_groups || []).map((group) => {
+      const options = group.tags.filter((tag) => !excluded.includes(tag)).map((tag) =>
+        `<option value="${esc(tag)}" ${tag === selected ? 'selected' : ''}>${esc(tag)}</option>`).join('');
+      return options ? `<optgroup label="${esc(group.name)}">${options}</optgroup>` : '';
+    }).join('');
   }
   function timeBadge(n) {
     if (!n) return '<span class="muted small">—</span>';
@@ -327,6 +339,7 @@
   App.icon = icon; App.fmtTime = fmtTime; App.fmtDate = fmtDate; App.ago = ago;
   App.remain = remain; App.hms = hms;
   App.statusBadge = statusBadge; App.diffBadge = diffBadge; App.timeBadge = timeBadge;
+  App.diffOptions = diffOptions; App.tagOptions = tagOptions;
   App.isAdmin = () => !!(App.user && App.user.role === 'admin');
 
   App.setUser = function (u) {
