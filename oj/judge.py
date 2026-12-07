@@ -18,7 +18,7 @@ import subprocess
 import traceback
 from contextlib import nullcontext
 
-import judge_limits
+from . import judge_limits
 
 MAX_OUTPUT = 32 * 1024 * 1024  # 32MB 输出上限
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0

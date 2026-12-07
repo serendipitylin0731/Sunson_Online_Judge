@@ -20,7 +20,7 @@ import time
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
-import db  # noqa: E402
+from oj import db  # noqa: E402
 
 
 def show(conn):

@@ -13,7 +13,7 @@
     python tools\\lan_setup.py --apply          # 加防火墙规则（需要管理员）
     python tools\\lan_setup.py --port 8080 --apply
     python tools\\lan_setup.py --fix-network    # 把「公用网络」改成「专用」
-    python tools\\lan_setup.py --save           # 顺手写一份 局域网访问说明.txt
+    python tools\\lan_setup.py --save           # 写入 data/局域网访问说明.txt
 
 双击「一键配置局域网.bat」可以配置防火墙、保存地址，再选择是否启动 OJ。
 """
@@ -219,7 +219,7 @@ def main():
     ap.add_argument('--port', type=int, default=8000)
     ap.add_argument('--apply', action='store_true', help='添加防火墙入站规则（需要管理员）')
     ap.add_argument('--fix-network', action='store_true', help='把「公用网络」改成「专用」')
-    ap.add_argument('--save', action='store_true', help='写一份 局域网访问说明.txt')
+    ap.add_argument('--save', action='store_true', help='写入 data/局域网访问说明.txt')
     ap.add_argument('--open', action='store_true', help='用浏览器打开访问地址')
     ap.add_argument('--remove-rule', action='store_true', help='删掉本脚本添加的防火墙规则')
     ap.add_argument('--lan', action='store_true', help=argparse.SUPPRESS)
@@ -338,7 +338,9 @@ def main():
     say('=' * 60)
 
     if args.save:
-        path = os.path.join(BASE, '局域网访问说明.txt')
+        output_dir = os.path.join(BASE, 'data')
+        os.makedirs(output_dir, exist_ok=True)
+        path = os.path.join(output_dir, '局域网访问说明.txt')
         with open(path, 'w', encoding='utf-8-sig') as f:
             f.write('\n'.join(lines) + '\n\n'
                     '学生操作：\n'

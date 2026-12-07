@@ -25,7 +25,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
-import db                                    # noqa: E402
+from oj import db                           # noqa: E402
 from tools.seed_classic import ALL, BATCHES  # noqa: E402
 
 MAX_IN = 4 * 1024 * 1024
@@ -173,7 +173,7 @@ def wrap_solution(p):
 
 
 def _judge_worker(args):
-    import judge
+    from oj import judge
     idx, title, code, cases, tl = args
     try:
         status, score, used, detail, msg = judge.judge(code, cases, tl)

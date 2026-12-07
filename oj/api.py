@@ -20,12 +20,7 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
-import db
-import judge
-import xlsx
-import plagiarism
-import problem_import
-import code_template
+from . import code_template, db, judge, plagiarism, problem_import, xlsx
 
 ROUTES = []
 
