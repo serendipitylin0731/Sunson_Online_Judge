@@ -241,7 +241,7 @@
             </div>
             <div class="right flex">
               ${A.isAdmin() ? `<button class="btn btn-sm" onclick="V.adminEditProblem(${p.id})">编辑题目</button>` : ''}
-              <button class="btn btn-primary" onclick="V.expandProblemEditor()">提交代码</button>
+              <button class="btn btn-primary" onclick="V.expandProblemEditor()">打开IDE</button>
             </div>
           </div>
           <div class="tabs" id="problemTabs">
