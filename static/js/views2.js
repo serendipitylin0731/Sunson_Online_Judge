@@ -1185,7 +1185,7 @@
         <div class="flex">
           <a class="btn btn-sm" href="/api/admin/problems/template.md" download>下载单题 .md 模板</a>
         </div>
-        <p class="small muted">Markdown 文件名即题目标题。批量导入时打成 ZIP 或 RAR，在同一文件夹内用「题目标题.md」配对「题目标题.zip」或「题目标题.rar」。测试包内按文件名配对 .in 和 .out。</p>
+        <p class="small muted">Markdown 文件名即题目标题。批量导入时，把「题目标题.md」和可选的同名测试包直接放在 ZIP 或 RAR 的根目录。测试包内按文件名配对 .in 和 .out。</p>
         <div class="field" style="margin-top:16px">
           <label class="label" for="pimpFile">题目文件 <span class="req">*</span></label>
           <input class="input" type="file" id="pimpFile" accept=".md,.zip,.rar" onchange="V.pimpFileChanged(this)">
