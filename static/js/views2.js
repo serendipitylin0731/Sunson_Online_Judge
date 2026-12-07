@@ -172,7 +172,7 @@
       <div class="page-head"><div><h1>积分与排行</h1>
         <p>通过题目、完成作业、参加竞赛都能获得积分，积分可在商城兑换奖品</p></div></div>
 
-      <div class="grid" style="grid-template-columns:1.4fr 1fr 1fr;margin-bottom:18px">
+      <div class="grid points-summary">
         <div class="card" style="background:var(--gold-bg);border-color:var(--amber-line)">
           <div class="card-body" style="padding:20px">
             <div class="small" style="color:var(--amber)">我的积分</div>
@@ -944,6 +944,7 @@
       A.get('/api/admin/users' + (qs.toString() ? '?' + qs.toString() : '')),
       A.get('/api/classes'),
     ]);
+    const selectedClass = classes.find((c) => String(c.id) === String(cid));
     const box = document.getElementById('adBody');
     const pending = list.filter((u) => u.status === 'pending');
     // 筛选后自动清掉不可见的选择，避免误操作
@@ -966,14 +967,15 @@
             </td></tr>`).join('')}</tbody></table></div></div>` : ''}
 
       <div class="card">
-        <div class="card-head"><h3>全部用户（${list.length}）</h3>
-          <div class="right flex" style="gap:8px;flex-wrap:wrap">
-            <select class="select" style="height:30px;width:130px" onchange="V.adClassFilter(this.value)">
+        <div class="card-head user-list-head"><h3>全部用户（${list.length}）</h3>
+          <div class="filter-bar">
+            <select class="select filter-select" aria-label="班级筛选"
+              title="${A.esc(selectedClass?.name || '全部班级')}" onchange="V.adClassFilter(this.value)">
               <option value="">全部班级</option>
               ${classes.map((c) => `<option value="${c.id}" ${String(c.id) === String(cid) ? 'selected' : ''}>${A.esc(c.name)}（${c.member_count}）</option>`).join('')}
             </select>
-            <input class="input" id="uSearch" placeholder="搜索用户名 / 昵称，回车确认"
-              style="height:30px;width:190px" value="${A.esc(kw)}"
+            <input class="input filter-search" id="uSearch" placeholder="搜索用户名 / 昵称，回车确认"
+              aria-label="搜索用户" value="${A.esc(kw)}"
               onkeydown="if(event.key==='Enter')V.adSearchUser(this.value)">
             <a class="btn btn-sm" href="/api/admin/export/grades?scope=overall">导出总成绩</a>
             <button class="btn btn-sm" onclick="V.importUsers()">批量导入学生</button>
@@ -1270,15 +1272,15 @@
     box.innerHTML = `
       <div class="card" style="margin-bottom:16px">
         <div class="card-body" style="padding:16px 18px">
-          <div class="flex" style="gap:10px;flex-wrap:wrap">
-            <div class="field" style="margin:0;min-width:240px;flex:1">
-              <label class="label">选择题目</label>
+          <div class="filter-bar">
+            <div class="field" style="margin:0;min-width:0;flex:1 1 240px">
+              <label class="label" for="plagProblem">选择题目</label>
               <select class="select" id="plagProblem">
                 ${d.problems.map((p) => `<option value="${p.id}">P${p.id} ${A.esc(p.title)}（${p.users} 人 / ${p.subs} 次提交）</option>`).join('')}
               </select>
             </div>
-            <div class="field" style="margin:0;width:170px">
-              <label class="label">相似度阈值</label>
+            <div class="field" style="margin:0;width:170px;max-width:100%">
+              <label class="label" for="plagTh">相似度阈值</label>
               <select class="select" id="plagTh">
                 ${thOpts.map((v) => `<option value="${v}" ${v === thDef ? 'selected' : ''}>≥ ${Math.round(v * 100)}%</option>`).join('')}
               </select>
@@ -2034,7 +2036,7 @@
           <td>${{ upcoming: '<span class="badge info">未开始</span>', running: '<span class="badge ok">进行中</span>',
             ended: '<span class="badge err">已截止</span>' }[a.status]}</td>
           <td class="small">${(a.class_names && a.class_names.length)
-            ? `<span class="badge info">${A.esc(a.audience)}</span>`
+            ? `<span class="badge info assignment-audience">${A.esc(a.audience)}</span>`
             : '<span class="badge">全体学生</span>'}</td>
           <td class="small muted">${A.fmtDate(a.end_at)}</td>
           <td class="num small">${a.problem_count}</td>
@@ -2320,7 +2322,7 @@
             <div class="hint" style="margin-bottom:10px">首次通过某难度题目时发放的积分：</div>
             ${cols.map((d, i) => `<div class="kv" style="align-items:center">
               <span>${A.diffBadge(d)}</span>
-              <input class="input" style="width:90px;height:30px" type="number"
+              <input class="input input-sm" style="width:90px" type="number"
                 id="dp${i}" value="${(s.difficulty_points || {})[d] || 0}">
             </div>`).join('')}
             <div class="divider"></div>
@@ -2358,14 +2360,14 @@
                 在锁定时长内，同一 IP 或同一账号失败次数达到上限，就先拒绝登录（连正确密码也进不来），
                 到期自动恢复。被拒绝的尝试不计数，不会无限延长锁定时长。</div>
               <div class="kv" style="align-items:center"><span>同一 IP 失败上限</span>
-                <input class="input" type="number" min="3" max="100" id="lgIp"
-                  value="${lg.ip_limit}" style="width:90px;height:30px"></div>
+                <input class="input input-sm" type="number" min="3" max="100" id="lgIp"
+                  value="${lg.ip_limit}" style="width:90px"></div>
               <div class="kv" style="align-items:center"><span>同一账号失败上限</span>
-                <input class="input" type="number" min="3" max="50" id="lgUser"
-                  value="${lg.user_limit}" style="width:90px;height:30px"></div>
+                <input class="input input-sm" type="number" min="3" max="50" id="lgUser"
+                  value="${lg.user_limit}" style="width:90px"></div>
               <div class="kv" style="align-items:center"><span>锁定时长（秒）</span>
-                <input class="input" type="number" min="30" max="86400" id="lgLock"
-                  value="${lg.lock}" style="width:110px;height:30px"></div>
+                <input class="input input-sm" type="number" min="30" max="86400" id="lgLock"
+                  value="${lg.lock}" style="width:110px"></div>
               <div class="divider"></div>
               <button class="btn btn-primary" onclick="V.saveLoginGuard()">保存登录保护</button>
               <div class="hint" style="margin-top:8px">

@@ -23,7 +23,7 @@
       <button ${page >= pages ? 'disabled' : ''} onclick="${fn}(${page + 1})">下一页</button>
       <span class="info">共 ${total} 条${jump ? ` · ${pages} 页` : ''}</span>
       ${jump ? `<form class="pager-jump" onsubmit="event.preventDefault(); ${fn}(this.elements.page.valueAsNumber)">
-        <input class="input" name="page" type="number" inputmode="numeric" min="1" max="${pages}" step="1"
+        <input class="input input-sm" name="page" type="number" inputmode="numeric" min="1" max="${pages}" step="1"
           value="${page}" aria-label="目标页码" required>
         <button type="submit">跳转</button>
       </form>` : ''}</div>`;
@@ -109,17 +109,17 @@
 
       <div class="card" style="margin-bottom:16px">
         <div class="card-body" style="padding:14px 16px">
-          <div class="flex" style="gap:10px;flex-wrap:wrap">
-            <div class="search-box" style="flex:1;min-width:200px;max-width:320px">
+          <div class="filter-bar">
+            <div class="search-box filter-search">
               ${A.icon('search', 15)}
               <input class="input" id="kw" placeholder="搜索题号或标题…" value="${A.esc(st.keyword)}"
                 oninput="V.pDebounce()" onkeydown="if(event.key==='Enter')V.pFilter()">
             </div>
-            <select class="select" id="df" style="width:150px" aria-label="难度筛选" onchange="V.pFilter()">
+            <select class="select filter-select" id="df" aria-label="难度筛选" onchange="V.pFilter()">
               <option value="">全部难度</option>
               ${A.diffOptions(st.difficulty)}
             </select>
-            <select class="select" id="pTagFilter" style="width:160px" aria-label="标签筛选" onchange="V.pFilter()">
+            <select class="select filter-select" id="pTagFilter" aria-label="标签筛选" onchange="V.pFilter()">
               <option value="">全部标签</option>
               ${A.tagOptions(st.tag)}
             </select>
@@ -604,13 +604,13 @@ ${text}</textarea></div>
         </div>
       </div>
       <div class="card" style="margin-bottom:14px"><div class="card-body" style="padding:12px 16px">
-        <div class="flex" style="gap:10px;flex-wrap:wrap">
-          <select class="select" style="width:160px" onchange="V.sSet('status',this.value)">
+        <div class="filter-bar">
+          <select class="select filter-select" aria-label="评测状态筛选" onchange="V.sSet('status',this.value)">
             <option value="">全部状态</option>
             ${Object.entries({ AC: '通过', WA: '答案错误', TLE: '超时', MLE: '超出内存限制', RE: '运行错误', CE: '语法错误', PD: '等待/评测中' }).map(([k, label]) =>
               `<option value="${k}" ${st.status === k ? 'selected' : ''}>${label}</option>`).join('')}
           </select>
-          ${A.isAdmin() ? `<div class="search-box" style="flex:1;max-width:280px">${A.icon('search', 15)}
+          ${A.isAdmin() ? `<div class="search-box filter-search">${A.icon('search', 15)}
             <input class="input" placeholder="搜索用户…" value="${A.esc(st.keyword)}"
               onkeydown="if(event.key==='Enter')V.sSet('keyword',this.value)"></div>` : ''}
           <button class="btn btn-ghost btn-sm" onclick="location.reload()">刷新</button>
@@ -902,11 +902,11 @@ ${text}</textarea></div>
         const pct = a.problem_count ? Math.round(a.solved / a.problem_count * 100) : 0;
         return `<div class="card card-hover" style="cursor:pointer" onclick="App.go('#/assignment/${a.id}')">
           <div class="card-body">
-            <div class="flex" style="margin-bottom:8px">
+            <div class="flex" style="margin-bottom:8px;flex-wrap:wrap">
               <span class="badge ${cls}">${txt}</span>
               <span class="badge" style="background:var(--amber-soft);color:var(--amber)">+${a.reward} 积分</span>
               ${(a.class_names && a.class_names.length)
-                ? `<span class="badge info" title="${A.esc(a.audience)}">${A.esc(a.class_names[0])}${a.class_names.length > 1 ? ' 等 ' + a.class_names.length + ' 个班' : ''}</span>`
+                ? `<span class="badge info assignment-audience" title="${A.esc(a.audience)}">${A.esc(a.class_names[0])}${a.class_names.length > 1 ? ' 等 ' + a.class_names.length + ' 个班' : ''}</span>`
                 : '<span class="badge">全体</span>'}
               <span class="right small muted">${a.problem_count} 题</span>
             </div>
@@ -931,11 +931,11 @@ ${text}</textarea></div>
     view().innerHTML = `
       <div class="card" style="margin-bottom:16px">
         <div class="card-body" style="padding:22px 24px">
-          <div class="flex" style="margin-bottom:8px">
+          <div class="flex" style="margin-bottom:8px;flex-wrap:wrap">
             <span class="badge ${cls}">${txt}</span>
             <span class="badge" style="background:var(--amber-soft);color:var(--amber)">完成后 +${a.reward} 积分</span>
             ${(a.class_names && a.class_names.length)
-              ? `<span class="badge info">下发：${A.esc(a.audience)}</span>`
+              ? `<span class="badge info assignment-audience">下发：${A.esc(a.audience)}</span>`
               : '<span class="badge">全体学生</span>'}
             ${a.done ? '<span class="badge ok">✓ 已完成</span>' : ''}
           </div>
