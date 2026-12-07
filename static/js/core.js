@@ -421,17 +421,10 @@
       return `<a class="nav-item${active ? ' active' : ''}" href="${it.h}" aria-label="${it.t}" title="${it.t}">${icon(it.i, 17)}<span>${it.t}</span></a>`;
     }).join('');
 
-    const foot = document.getElementById('sideFoot');
-    if (App.user) {
-      foot.innerHTML = `
-        <a class="side-user" href="#/profile">
-          <span class="meta">
-            <b>${esc(App.user.display_name)}</b>
-          </span>
-        </a>`;
-    } else {
-      foot.innerHTML = `<a class="btn btn-primary btn-block btn-sm" href="#/login">登录 / 注册</a>`;
-    }
+    const help = document.getElementById('sidebarHelp');
+    help.classList.toggle('active', cur === 'help');
+    if (cur === 'help') help.setAttribute('aria-current', 'page');
+    else help.removeAttribute('aria-current');
   };
 
   App.toggleNav = function (force) {
@@ -493,6 +486,7 @@
     [/^\/points$/, () => V.points()],
     [/^\/mall$/, () => V.mall()],
     [/^\/profile$/, () => V.profile()],
+    [/^\/help$/, () => V.help()],
     [/^\/admin$/, () => V.admin()],
     [/^\/login$/, () => V.login()],
     [/^\/register$/, () => V.register()],
