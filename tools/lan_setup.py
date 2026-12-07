@@ -5,7 +5,7 @@
   1. 列出本机所有 IPv4 地址，标出哪一个是「学生该用的」，并过滤掉虚拟网卡；
   2. 检查 8000 端口有没有被别的程序占用、OJ 是否已经在跑；
   3. 检查 Windows 防火墙有没有放行这个端口，`--apply` 时自动加一条入站规则；
-  4. 检查当前网络是「公用」还是「专用」，公用网络下 Windows 会默默拦掉入站连接。
+  4. 检查当前网络是「公用」还是「专用」，并显示适用的防火墙规则。
 
 用法（在项目根目录）：
 
@@ -15,11 +15,11 @@
     python tools\\lan_setup.py --fix-network    # 把「公用网络」改成「专用」
     python tools\\lan_setup.py --save           # 顺手写一份 局域网访问说明.txt
 
-普通用户直接双击「一键配置局域网.bat」即可：它会自己申请管理员权限、跑 --apply、
-然后把 OJ 启动起来。
+双击「一键配置局域网.bat」可以配置防火墙、保存地址，再选择是否启动 OJ。
 """
 import argparse
 import ctypes
+import json
 import os
 import re
 import socket
@@ -38,12 +38,12 @@ VIRTUAL_HINTS = ('vmware', 'virtualbox', 'hyper-v', 'vethernet', 'wsl', 'tap-', 
 
 # ------------------------------------------------------------------ 基础工具
 def run(cmd, timeout=20):
-    """执行命令并返回 (返回码, 输出)。Windows 下 netsh/ipconfig 输出是本机 ANSI 编码。"""
+    """执行命令并返回 (返回码, 输出)，兼容 UTF-8 和 Windows 本机编码。"""
     try:
         p = subprocess.run(cmd, capture_output=True, timeout=timeout,
                            creationflags=NO_WINDOW)
         raw = (p.stdout or b'') + (p.stderr or b'')
-        for enc in ('mbcs', 'utf-8', 'gbk'):
+        for enc in ('utf-8-sig', 'mbcs', 'gbk'):
             try:
                 return p.returncode, raw.decode(enc)
             except (UnicodeDecodeError, LookupError):
@@ -65,21 +65,24 @@ def is_admin():
 
 
 def port_busy(port):
-    s = socket.socket()
-    s.settimeout(0.4)
-    try:
-        return s.connect_ex(('127.0.0.1', port)) == 0
-    except OSError:
+    with socket.socket() as probe:
+        try:
+            if os.name == 'nt':
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            probe.bind(('0.0.0.0', port))
+        except OSError:
+            return True
         return False
-    finally:
-        s.close()
 
 
 def http_alive(ip, port):
     try:
-        with urllib.request.urlopen('http://%s:%d/api/meta' % (ip, port), timeout=2) as r:
-            return r.status == 200
-    except Exception:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open('http://%s:%d/api/meta' % (ip, port), timeout=2) as r:
+            meta = json.loads(r.read(65536))
+        settings = meta['data']['settings']
+        return meta['ok'] is True and 'site_name' in settings and 'registration_open' in settings
+    except (OSError, ValueError, TypeError, KeyError):
         return False
 
 
@@ -96,8 +99,9 @@ def list_adapters():
             continue
         # 适配器标题行：「无线局域网适配器 WLAN:」「Ethernet adapter Ethernet:」
         # 只认带「适配器 / adapter」的行，否则「连接特定的 DNS 后缀 . . . :」也会被当成网卡名
-        if s.endswith(':') and ('适配器' in s or 'adapter' in s.lower()):
-            current = s.rstrip(':').strip()
+        heading = re.search(r'(?:适配器|\badapter)\s+(.+):$', s, re.I)
+        if heading:
+            current = heading[1].strip()
             continue
         m = re.search(r'IPv4[^:]*:\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})', s, re.I)
         if m:
@@ -113,15 +117,20 @@ def is_virtual(name):
 def primary_ip():
     """默认路由走的那个 IP；没有外网也能用（UDP connect 不发包，只做路由选路）。"""
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(('8.8.8.8', 80))
-        ip = s.getsockname()[0]
-        s.close()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(('8.8.8.8', 80))
+            ip = s.getsockname()[0]
         if ip and not ip.startswith('127.'):
             return ip
     except Exception:
         pass
     return ''
+
+
+def physical_adapters():
+    command = 'Get-NetAdapter -Physical | Select-Object -ExpandProperty Name'
+    code, out = run(['powershell', '-NoProfile', '-NonInteractive', '-Command', command], timeout=10)
+    return {line.strip().casefold() for line in out.splitlines()} if code == 0 else set()
 
 
 # ------------------------------------------------------------------ 防火墙 / 网络位置
@@ -133,11 +142,11 @@ def firewall_rule(name):
 
 
 def firewall_add(name, port):
-    # 先删后加，保证端口改了之后不留旧规则
-    run(['netsh', 'advfirewall', 'firewall', 'delete', 'rule', 'name=' + name])
-    code, out = run(['netsh', 'advfirewall', 'firewall', 'add', 'rule',
-                     'name=' + name, 'dir=in', 'action=allow', 'protocol=TCP',
-                     'localport=%d' % port, 'profile=any',
+    target = ['rule', 'name=' + name]
+    operation = ['set', *target, 'new'] if firewall_rule(name)[0] else ['add', *target, 'dir=in']
+    code, out = run(['netsh', 'advfirewall', 'firewall', *operation,
+                     'action=allow', 'enable=yes', 'protocol=TCP',
+                     'localport=%d' % port, 'remoteip=LocalSubnet', 'profile=any',
                      'description=星火 OJ 局域网访问（由 lan_setup.py 添加）'])
     return code == 0, out.strip()[:300]
 
@@ -165,14 +174,44 @@ def network_profiles():
 
 
 def set_private(name):
-    ps = ("Set-NetConnectionProfile -Name '%s' -NetworkCategory Private" % name.replace("'", "''"))
+    ps = ("Set-NetConnectionProfile -Name '%s' -NetworkCategory Private -ErrorAction Stop" % name.replace("'", "''"))
     code, out = run(['powershell', '-NoProfile', '-NonInteractive', '-Command', ps], timeout=25)
     return code == 0, out.strip()[:300]
 
 
-# ------------------------------------------------------------------ 报告
-def human_size(n):
-    return '%.1f MB' % (n / 1024.0 / 1024.0) if n > 1024 * 1024 else '%.0f KB' % (n / 1024.0)
+def configure_network(args, rule, say):
+    ok = True
+    if args.remove_rule:
+        ok, detail = firewall_delete(rule)
+        say('删除防火墙规则「%s」：%s' % (rule, '成功' if ok else detail))
+    elif args.apply:
+        ok, detail = firewall_add(rule, args.port)
+        say('防火墙规则「%s」：%s' % (rule, '已放行本地子网的 TCP 入站访问' if ok else detail))
+    if args.fix_network:
+        for name, category in network_profiles():
+            if category == 'Public' and not is_virtual(name):
+                changed, detail = set_private(name)
+                ok = changed and ok
+                say('网络「%s」：%s' % (name, '已改为专用' if changed else detail))
+    return ok
+
+
+def elevate_config(args):
+    params = [os.path.abspath(__file__), '--configure-only', '--port', str(args.port)]
+    for enabled, flag in ((args.apply, '--apply'), (args.fix_network, '--fix-network'),
+                          (args.remove_rule, '--remove-rule')):
+        if enabled:
+            params.append(flag)
+    env = dict(os.environ, SPARK_OJ_SETUP_PYTHON=sys.executable,
+               SPARK_OJ_SETUP_ARGS=subprocess.list2cmdline(params))
+    command = ('try { $p = Start-Process -FilePath $env:SPARK_OJ_SETUP_PYTHON '
+               '-ArgumentList $env:SPARK_OJ_SETUP_ARGS -Verb RunAs -WindowStyle Hidden '
+               '-Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } '
+               'catch { Write-Error $_.Exception.Message; exit 1 }')
+    try:
+        return subprocess.call(['powershell', '-NoProfile', '-NonInteractive', '-Command', command], env=env) == 0
+    except OSError:
+        return False
 
 
 def main():
@@ -183,13 +222,28 @@ def main():
     ap.add_argument('--save', action='store_true', help='写一份 局域网访问说明.txt')
     ap.add_argument('--open', action='store_true', help='用浏览器打开访问地址')
     ap.add_argument('--remove-rule', action='store_true', help='删掉本脚本添加的防火墙规则')
+    ap.add_argument('--lan', action='store_true', help=argparse.SUPPRESS)
+    ap.add_argument('--configure-only', action='store_true', help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     port = args.port
+    if not 1 <= port <= 65535:
+        ap.error('端口须为 1–65535 的整数')
     rule = 'SparkOJ-%d' % port
     admin = is_admin()
+    if args.configure_only:
+        return 0 if admin and configure_network(args, rule, print) else 1
+
+    launch = args.lan and not args.remove_rule
+    args.apply = args.apply or launch
+    args.save = args.save or launch
     adapters = list_adapters()
     best = primary_ip()
+    physical = physical_adapters()
+    usable = [(name, ip) for name, ip in adapters
+              if not is_virtual(name) and not ip.startswith(('127.', '169.254.', '0.'))]
+    preferred = sorted(usable, key=lambda item: (item[0].casefold() not in physical, item[1] != best))
+    recommended = preferred[0][1] if preferred else ''
 
     lines = []
     def say(text=''):
@@ -207,20 +261,17 @@ def main():
 
     # ---- 地址
     say('本机 IPv4 地址：')
-    usable = []
     if not adapters:
         say('  （没有读到网卡信息，请确认已插网线 / 连上 Wi-Fi）')
     for name, ip in adapters:
         virtual = is_virtual(name) or ip.startswith('127.')
         tag = ''
-        if ip == best:
+        if ip == recommended:
             tag = '  ← 推荐给学生用'
         elif virtual:
             tag = '  （虚拟网卡，学生通常连不上）'
         elif ip.startswith('169.254.'):
             tag = '  （169.254 开头 = 没拿到 DHCP 地址，检查网线）'
-        if not virtual and not ip.startswith('169.254.'):
-            usable.append((name, ip))
         say('  %-16s %-28s%s' % (ip, name[:26], tag))
     say('')
 
@@ -231,30 +282,38 @@ def main():
 
     # ---- 端口与服务
     busy = port_busy(port)
-    alive = http_alive('127.0.0.1', port) if busy else False
-    say('端口 %d：%s' % (port, '已被占用（可能是 OJ 已经在跑）' if busy else '空闲'))
+    reachable = recommended and busy and http_alive(recommended, port)
+    alive = reachable or (busy and http_alive('127.0.0.1', port))
+    say('端口 %d：%s' % (port, '已被占用' if busy else '空闲'))
     if busy:
-        say('  本机 HTTP 探测：%s' % ('能正常响应 /api/meta，OJ 正在运行' if alive
-                                     else '端口被占用，但不是 OJ —— 换端口或先关掉占用程序'))
+        if reachable:
+            say('  OJ 已在推荐的局域网地址响应，无需重复启动。')
+        elif alive:
+            say('  OJ 已在本机运行。学生需要访问时，请先停止现有服务，再用局域网方式启动。')
+        else:
+            say('  此端口未检测到 OJ。请选择其他端口，或检查当前占用此端口的程序。')
     elif usable:
-        say('  OJ 还没启动：双击「启动OJ.bat」或在项目目录执行 python app.py %d' % port)
+        say('  OJ 还没启动：在项目目录执行 python app.py %d --open' % port)
     say('')
 
     # ---- 防火墙
-    exists, detail = firewall_rule(rule)
-    say('防火墙规则「%s」：%s' % (rule, '已存在' if exists else '不存在'))
-    if not exists:
-        if not admin:
-            say('  没有管理员权限，加不了规则。双击「一键配置局域网.bat」会自动提权。')
-        elif args.apply:
-            ok, msg = firewall_add(rule, port)
-            say('  已添加：TCP %d 入站放行（所有网络类型）' % port if ok else '  添加失败：%s' % msg)
-            exists = ok
+    if launch and not usable:
+        return 2
+    if launch and busy and not alive:
+        return 3
+    configured = True
+    if args.apply or args.fix_network or args.remove_rule:
+        if admin:
+            configured = configure_network(args, rule, say)
+        elif args.lan and os.name == 'nt' and os.environ.get('OJ_NO_ELEVATE') != '1':
+            say('正在申请管理员权限，用于配置防火墙或网络位置。')
+            configured = elevate_config(args)
+            say('系统配置已完成。' if configured else '系统配置未完成，请检查权限或防火墙提示。')
         else:
-            say('  加 --apply 自动添加，或双击「一键配置局域网.bat」。')
-    elif args.apply and admin:
-        ok, msg = firewall_add(rule, port)
-        say('  已刷新规则（端口 %d）。' % port if ok else '  刷新失败：%s' % msg)
+            say('修改防火墙或网络位置需要管理员权限。')
+            configured = False
+    exists, _ = firewall_rule(rule)
+    say('防火墙规则「%s」：%s' % (rule, '已存在' if exists else '不存在'))
     say('')
 
     # ---- 网络位置
@@ -262,36 +321,21 @@ def main():
     if profiles:
         say('网络位置：')
         for name, cat in profiles:
-            label = {'Public': '公用（Windows 会拦入站，学生连不上）',
-                     'Private': '专用（可以正常访问）',
+            label = {'Public': '公用', 'Private': '专用',
                      'DomainAuthenticated': '域网络'}.get(cat, cat)
             say('  %-28s %s' % (name[:26], label))
-            if cat == 'Public' and args.fix_network:
-                if not admin:
-                    say('    → 需要管理员权限才能改。')
-                else:
-                    ok, msg = set_private(name)
-                    say('    → %s' % ('已改成专用网络' if ok else '修改失败：%s' % msg))
-            elif cat == 'Public':
-                say('    → 加 --fix-network 自动改成专用，或手动在「网络和共享中心」里改。')
         say('')
 
     # ---- 结论
     say('=' * 60)
     if usable:
-        ip = best or usable[0][1]
-        say('  学生浏览器访问： http://%s:%d' % (ip, port))
-        if len(usable) > 1:
-            for _, alt in usable[1:]:
-                say('  备用地址：       http://%s:%d' % (alt, port))
-        say('  （学生必须和这台电脑在同一个局域网 / 同一网段）')
+        say('  服务启动后学生访问： http://%s:%d' % (recommended, port))
+        for _, alt in preferred[1:]:
+            say('  备用地址：           http://%s:%d' % (alt, port))
+        say('  （学生电脑与服务端需要位于可以互通的局域网）')
     else:
         say('  暂时没有可用地址，先解决网络连接。')
     say('=' * 60)
-
-    if args.remove_rule:
-        ok, msg = firewall_delete(rule)
-        print('\n删除规则「%s」：%s' % (rule, '成功' if ok else msg))
 
     if args.save:
         path = os.path.join(BASE, '局域网访问说明.txt')
@@ -305,16 +349,27 @@ def main():
                     '  1) 学生电脑能不能 ping 通这个 IP；\n'
                     '  2) 老师电脑的防火墙是否放行了 %d 端口；\n'
                     '  3) 网络位置是不是「公用网络」；\n'
-                    '  4) 两边是不是在同一个网段（前三位相同）。\n' % port)
+                    '  4) 两台电脑所在的网络是否互通。\n' % port)
         print('\n已写入：%s' % path)
 
+    if not configured:
+        return 1
+    if args.remove_rule:
+        return 0
     if args.open and usable:
-        webbrowser.open('http://%s:%d' % (best or usable[0][1], port))
+        webbrowser.open('http://%s:%d' % (recommended, port))
 
     if not usable:
         return 2
     if busy and not alive:
         return 3          # 端口被别的程序占了，bat 会提示换端口
+    if launch and not busy:
+        try:
+            answer = input('\n现在启动 OJ 服务吗？[y/N] ').strip().casefold()
+        except (EOFError, KeyboardInterrupt):
+            return 0
+        if answer in ('y', 'yes'):
+            return subprocess.call([sys.executable, os.path.join(BASE, 'app.py'), str(port), '--open'], cwd=BASE)
     return 0
 
 

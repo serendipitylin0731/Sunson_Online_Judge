@@ -178,7 +178,7 @@
     const box = document.getElementById('plist');
     if (!box) return;
     const request = ++problemListRequest;
-    box.innerHTML = '<div style="padding:40px;text-align:center;color:#9aa3b5">加载中…</div>';
+    box.innerHTML = '<div style="padding:40px;text-align:center;color:var(--muted)">加载中…</div>';
     const qs = new URLSearchParams({ page: st.page, page_size: 20 });
     if (st.keyword) qs.set('keyword', st.keyword);
     if (st.difficulty) qs.set('difficulty', st.difficulty);
@@ -376,7 +376,7 @@
     }
 
     if (t === 'mine') {
-      box.innerHTML = '<div id="mySubs" style="padding:20px;text-align:center;color:#9aa3b5">加载中…</div>';
+      box.innerHTML = '<div id="mySubs" style="padding:20px;text-align:center;color:var(--muted)">加载中…</div>';
       if (!A.user) {
         box.innerHTML = emptyBox('登录后可以查看自己的评测记录', '', '🔒');
         return;
@@ -627,7 +627,7 @@ ${text}</textarea></div>
     const st = V.sState;
     const box = document.getElementById('slist');
     if (!box) return;
-    box.innerHTML = '<div style="padding:40px;text-align:center;color:#9aa3b5">加载中…</div>';
+    box.innerHTML = '<div style="padding:40px;text-align:center;color:var(--muted)">加载中…</div>';
     const qs = new URLSearchParams({ page: st.page, page_size: 25 });
     if (st.mine) qs.set('mine', 1);
     if (st.status) qs.set('status', st.status);
@@ -670,7 +670,7 @@ ${text}</textarea></div>
           <div class="sub">提交 #${s.id} · ${A.esc(s.problem_title)} · ${A.esc(s.user.display_name)} · ${A.fmtDate(s.created_at)}</div>
         </div>
         <div style="text-align:right">
-          <div style="font-size:22px;font-weight:700;letter-spacing:-.02em">${s.score}<span style="font-size:13px;color:#8a93a6"> / 100</span></div>
+          <div style="font-size:22px;font-weight:700;letter-spacing:-.02em">${s.score}<span style="font-size:13px;color:var(--muted)"> / 100</span></div>
           <div class="small muted">${passed} / ${s.detail_count} ${unit}通过 · ${s.time_used} ms</div>
         </div>
       </div>
@@ -678,7 +678,7 @@ ${text}</textarea></div>
       <div class="split">
         <div style="display:flex;flex-direction:column;gap:16px">
           ${s.message ? `<div class="card"><div class="card-head"><h3>评测信息</h3></div>
-            <div class="card-body"><pre class="code" style="border:0;background:#fbfcfe;padding:0">${A.esc(s.message)}</pre></div></div>` : ''}
+            <div class="card-body"><pre class="code" style="border:0;background:var(--bg-soft);padding:0">${A.esc(s.message)}</pre></div></div>` : ''}
           <div class="card">
             <div class="card-head"><h3>${unit}结果</h3>
               <div class="right"><span class="small muted">${s.detail_count} 个${unit}</span></div></div>
@@ -766,7 +766,7 @@ ${text}</textarea></div>
             <div class="flex small muted">
               ${A.icon('clock', 14)}
               <span>${A.fmtDate(c.start_at)} → ${A.fmtDate(c.end_at)}</span>
-              ${c.status === 'running' ? `<span class="right countdown" style="color:#b45309" data-cd="${c.end_at}">${A.hms(c.end_at)}</span>` : ''}
+              ${c.status === 'running' ? `<span class="right countdown" style="color:var(--amber)" data-cd="${c.end_at}">${A.hms(c.end_at)}</span>` : ''}
             </div>
           </div>
         </div>`;
@@ -780,7 +780,7 @@ ${text}</textarea></div>
     const tab = V.cTab || 'problems';
 
     view().innerHTML = `
-      <div class="card" style="margin-bottom:16px;background:linear-gradient(120deg,#f5f3ff,#eef6ff);border-color:#e4e7f5">
+      <div class="card" style="margin-bottom:16px;background:var(--hero-bg);border-color:var(--border)">
         <div class="card-body" style="padding:22px 24px">
           <div class="flex" style="margin-bottom:8px;flex-wrap:wrap">
             <span class="badge ${cls}">${txt}</span>
@@ -792,7 +792,7 @@ ${text}</textarea></div>
           <h1 style="font-size:22px;margin-bottom:8px">${A.esc(c.title)}</h1>
           <div class="flex small muted" style="gap:14px;flex-wrap:wrap">
             <span>${A.icon('clock', 14)} ${A.fmtDate(c.start_at)} → ${A.fmtDate(c.end_at)}</span>
-            ${c.status === 'running' ? `<span class="countdown" style="color:#b45309">剩余 <span data-cd="${c.end_at}">${A.hms(c.end_at)}</span></span>` : ''}
+            ${c.status === 'running' ? `<span class="countdown" style="color:var(--amber)">剩余 <span data-cd="${c.end_at}">${A.hms(c.end_at)}</span></span>` : ''}
             ${c.status === 'upcoming' ? `<span>距开始 ${A.remain(c.start_at)}</span>` : ''}
           </div>
           <div class="flex" style="margin-top:16px">
@@ -904,7 +904,7 @@ ${text}</textarea></div>
           <div class="card-body">
             <div class="flex" style="margin-bottom:8px">
               <span class="badge ${cls}">${txt}</span>
-              <span class="badge" style="background:#fffbeb;color:#b45309">+${a.reward} 积分</span>
+              <span class="badge" style="background:var(--amber-soft);color:var(--amber)">+${a.reward} 积分</span>
               ${(a.class_names && a.class_names.length)
                 ? `<span class="badge info" title="${A.esc(a.audience)}">${A.esc(a.class_names[0])}${a.class_names.length > 1 ? ' 等 ' + a.class_names.length + ' 个班' : ''}</span>`
                 : '<span class="badge">全体</span>'}
@@ -933,7 +933,7 @@ ${text}</textarea></div>
         <div class="card-body" style="padding:22px 24px">
           <div class="flex" style="margin-bottom:8px">
             <span class="badge ${cls}">${txt}</span>
-            <span class="badge" style="background:#fffbeb;color:#b45309">完成后 +${a.reward} 积分</span>
+            <span class="badge" style="background:var(--amber-soft);color:var(--amber)">完成后 +${a.reward} 积分</span>
             ${(a.class_names && a.class_names.length)
               ? `<span class="badge info">下发：${A.esc(a.audience)}</span>`
               : '<span class="badge">全体学生</span>'}

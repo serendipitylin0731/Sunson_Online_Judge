@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>星火 OJ</title>
+<script>
+  try {
+    if (localStorage.getItem('oj_theme') === 'dark') document.documentElement.dataset.theme = 'dark';
+  } catch { /* 继续使用默认主题 */ }
+</script>
 <link rel="stylesheet" href="/css/app.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cpath d='M16 7l2.4 6.1L25 15l-5.2 4.4L21 26l-5-3.4L11 26l1.2-6.6L7 15l6.6-1.9z' fill='%23fff'/%3E%3C/svg%3E">
 </head>
@@ -39,6 +44,7 @@
       </button>
       <div class="crumb" id="crumb"><span>首页</span></div>
       <div class="topbar-actions" id="topActions"></div>
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle onclick="App.toggleTheme()" aria-label="深色模式" aria-pressed="false"></button>
     </header>
 
     <main id="view" class="view"></main>
@@ -46,6 +52,7 @@
   </div>
 </div>
 
+<button class="icon-btn auth-theme-toggle" type="button" data-theme-toggle onclick="App.toggleTheme()" aria-label="深色模式" aria-pressed="false"></button>
 <div id="modalRoot"></div>
 <div id="toastRoot" class="toast-root"></div>
 

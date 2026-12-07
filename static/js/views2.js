@@ -79,7 +79,7 @@
                  ${r.kind === 'link' ? 'target="_blank" rel="noopener"' : ''}>
                 ${r.kind === 'link' ? '打开链接' : '下载文件'}</a>
               <span class="small muted">${r.downloads} 次获取</span>
-              ${A.isAdmin() ? `<button class="btn btn-sm btn-ghost right" style="color:#dc2626"
+              ${A.isAdmin() ? `<button class="btn btn-sm btn-ghost right" style="color:var(--red)"
                 onclick="V.delResource(${r.id})">删除</button>` : ''}
             </div>
           </div>
@@ -173,22 +173,22 @@
         <p>通过题目、完成作业、参加竞赛都能获得积分，积分可在商城兑换奖品</p></div></div>
 
       <div class="grid" style="grid-template-columns:1.4fr 1fr 1fr;margin-bottom:18px">
-        <div class="card" style="background:linear-gradient(135deg,#fffbeb,#fff7ed);border-color:#fde68a">
+        <div class="card" style="background:var(--gold-bg);border-color:var(--amber-line)">
           <div class="card-body" style="padding:20px">
-            <div class="small" style="color:#92400e">我的积分</div>
-            <div style="font-size:34px;font-weight:750;letter-spacing:-.03em;color:#b45309;line-height:1.2">${u.points}</div>
-            <div class="small" style="color:#a16207">${A.esc(u.level)}${nextLevel ? ' · 距 ' + nextLevel.name + ' 还差 ' + (nextLevel.threshold - u.points) + ' 分' : ' · 已满级'}</div>
+            <div class="small" style="color:var(--amber)">我的积分</div>
+            <div style="font-size:34px;font-weight:750;letter-spacing:-.03em;color:var(--amber);line-height:1.2">${u.points}</div>
+            <div class="small" style="color:var(--amber)">${A.esc(u.level)}${nextLevel ? ' · 距 ' + nextLevel.name + ' 还差 ' + (nextLevel.threshold - u.points) + ' 分' : ' · 已满级'}</div>
             <a class="btn btn-sm" style="margin-top:12px" href="#/mall">去积分商城 →</a>
           </div>
         </div>
         <div class="card"><div class="card-body" style="padding:20px">
           <div class="small muted">累计获得</div>
-          <div style="font-size:26px;font-weight:700;color:#15803d">+${log.earned}</div>
+          <div style="font-size:26px;font-weight:700;color:var(--green)">+${log.earned}</div>
           <div class="small muted" style="margin-top:6px">共 ${log.total} 条积分记录</div>
         </div></div>
         <div class="card"><div class="card-body" style="padding:20px">
           <div class="small muted">累计消耗</div>
-          <div style="font-size:26px;font-weight:700;color:#b45309">${log.spent}</div>
+          <div style="font-size:26px;font-weight:700;color:var(--amber)">${log.spent}</div>
           <div class="small muted" style="margin-top:6px">兑换记录见商城页面</div>
         </div></div>
       </div>
@@ -224,7 +224,7 @@
             <div class="cell-sub">@${A.esc(u.username)}</div></div></div></td>
           <td class="small muted">${A.esc(u.level)}</td>
           <td class="num small">${u.solved}</td>
-          <td class="num"><b style="color:#b45309">${u.points}</b></td>
+          <td class="num"><b style="color:var(--amber)">${u.points}</b></td>
         </tr>`).join('')}</tbody></table></div></div>`;
   };
 
@@ -326,15 +326,15 @@
             <div class="flex" style="gap:8px">
               <h1 style="font-size:20px">${A.esc(u.display_name)}</h1>
               ${u.role === 'admin' ? '<span class="badge primary">管理员</span>' : ''}
-              <span class="badge" style="background:#fffbeb;color:#b45309">${A.esc(u.level)}</span>
+              <span class="badge" style="background:var(--amber-soft);color:var(--amber)">${A.esc(u.level)}</span>
             </div>
             <div class="small muted" style="margin-top:3px">@${A.esc(u.username)} · 注册于 ${A.fmtDate(u.created_at)}</div>
-            <div class="small" style="margin-top:6px;color:#4b5563">${A.esc(u.bio || '这个人很懒，什么都没写。')}</div>
+            <div class="small" style="margin-top:6px;color:var(--text-2)">${A.esc(u.bio || '这个人很懒，什么都没写。')}</div>
           </div>
           <div class="flex" style="gap:22px">
             <div style="text-align:center"><div style="font-size:20px;font-weight:700">${st.solved}</div><div class="small muted">通过题目</div></div>
             <div style="text-align:center"><div style="font-size:20px;font-weight:700">${st.submissions}</div><div class="small muted">提交次数</div></div>
-            <div style="text-align:center"><div style="font-size:20px;font-weight:700;color:#b45309">${u.points}</div><div class="small muted">积分</div></div>
+            <div style="text-align:center"><div style="font-size:20px;font-weight:700;color:var(--amber)">${u.points}</div><div class="small muted">积分</div></div>
             ${st.rank === null ? '' : `<div style="text-align:center"><div style="font-size:20px;font-weight:700">#${st.rank}</div><div class="small muted">排名</div></div>`}
           </div>
         </div>
@@ -483,7 +483,7 @@
         ${ATABS.map(([k, t]) => `<button class="tab ${V.adminTab === k ? 'on' : ''}"
           onclick="V.adminTab='${k}';V.admin()">${t}</button>`).join('')}
       </div>
-      <div id="adBody"><div style="padding:40px;text-align:center;color:#9aa3b5">加载中…</div></div>`;
+      <div id="adBody"><div style="padding:40px;text-align:center;color:var(--muted)">加载中…</div></div>`;
     const fns = {
       overview: V.adOverview, problems: V.adProblems, users: V.adUsers,
       classes: V.adClasses, contests: V.adContests, assignments: V.adAssignments,
@@ -507,13 +507,13 @@
         <div class="stat"><div class="ico">${A.icon('code', 19)}</div><div><b>${s.submissions}</b><span>提交（近 24h ${s.today_submissions}）</span></div></div>
         <div class="stat"><div class="ico">${A.icon('gift', 19)}</div><div><b>${s.pending_redemptions}</b><span>待处理兑换</span></div></div>
       </div>
-      ${d.admin_default_password ? `<div class="card" style="margin-bottom:18px;border-color:#fecaca;background:#fef2f2">
+      ${d.admin_default_password ? `<div class="card" style="margin-bottom:18px;border-color:var(--red-line);background:var(--red-soft)">
         <div class="card-body" style="padding:14px 18px">
-          <span class="badge" style="background:#fee2e2;color:#b91c1c">安全提醒</span>
+          <span class="badge" style="background:var(--red-soft);color:var(--red)">安全提醒</span>
           管理员还在用默认密码 <code>admin123</code>，局域网内任何人都能登录后台改题库、看成绩。
           <a href="#/profile" style="margin-left:8px">去改密码 →</a>
         </div></div>` : ''}
-      ${s.pending_users ? `<div class="card" style="margin-bottom:18px;border-color:#fde68a;background:#fffdf5">
+      ${s.pending_users ? `<div class="card" style="margin-bottom:18px;border-color:var(--amber-line);background:var(--amber-soft)">
         <div class="card-body" style="padding:14px 18px">
           <span class="badge warn">待处理</span> 有 <b>${s.pending_users}</b> 个注册申请等待审核
           <button class="btn btn-sm btn-primary" style="margin-left:10px" onclick="V.adminTab='users';V.admin()">去审核</button>
@@ -569,7 +569,7 @@
           <td class="num small">${p.ac_count}</td>
           <td class="num">
             <button class="btn btn-sm" onclick="V.adminEditProblem(${p.id})">编辑</button>
-            <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adminDelProblem(${p.id})">删除</button>
+            <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adminDelProblem(${p.id})">删除</button>
           </td></tr>`).join('')}</tbody>
       </table></div></div>`;
   };
@@ -603,7 +603,7 @@
             </div>
           </div>
         </form>`,
-        footer: `<button class="btn btn-ghost" id="deleteProblemTag" style="color:#dc2626" hidden>删除标签</button>
+        footer: `<button class="btn btn-ghost" id="deleteProblemTag" style="color:var(--red)" hidden>删除标签</button>
           <button class="btn" onclick="App.closeModal()">关闭</button>
           <button class="btn btn-primary" id="saveProblemTag" type="submit" form="problemTagForm">保存</button>`,
       });
@@ -780,7 +780,7 @@
           oninput="V.pf.samples[${i}].input=this.value">${A.esc(s.input)}</textarea>
         <textarea class="textarea" rows="2" placeholder="样例输出 ${i + 1}"
           oninput="V.pf.samples[${i}].output=this.value">${A.esc(s.output)}</textarea>
-        <button class="btn btn-sm btn-ghost" style="height:34px;color:#dc2626" onclick="V.pfDelSample(${i})">✕</button>
+        <button class="btn btn-sm btn-ghost" style="height:34px;color:var(--red)" onclick="V.pfDelSample(${i})">✕</button>
       </div>`).join('')}
 
       <div class="section-title" style="margin-top:20px">${byBlank ? '填空答案' : '测试数据'}
@@ -799,7 +799,7 @@
           oninput="V.pf.testcases[${i}].input=this.value">${A.esc(t.input)}</textarea>
         <textarea class="textarea" rows="2" placeholder="期望输出"
           oninput="V.pf.testcases[${i}].output=this.value">${A.esc(t.output)}</textarea>
-        <button class="btn btn-sm btn-ghost" style="height:34px;color:#dc2626" onclick="V.pfDelCase(${i})">✕</button>
+        <button class="btn btn-sm btn-ghost" style="height:34px;color:var(--red)" onclick="V.pfDelCase(${i})">✕</button>
       </div>`).join('')}
       </div>`}`;
   };
@@ -929,7 +929,7 @@
     const nSel = V._usel.size;
 
     box.innerHTML = `
-      ${pending.length ? `<div class="card" style="margin-bottom:16px;border-color:#fde68a">
+      ${pending.length ? `<div class="card" style="margin-bottom:16px;border-color:var(--amber-line)">
         <div class="card-head"><h3>待审核注册申请（${pending.length}）</h3></div>
         <div class="table-wrap"><table class="tbl">
           <thead><tr><th>用户名</th><th>昵称</th><th>邮箱</th><th>申请时间</th><th class="num"></th></tr></thead>
@@ -939,7 +939,7 @@
             <td class="small muted">${A.fmtDate(u.created_at)}</td>
             <td class="num">
               <button class="btn btn-sm btn-primary" onclick="V.adUserAct(${u.id},'approve')">通过</button>
-              <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adUserAct(${u.id},'reject')">拒绝</button>
+              <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adUserAct(${u.id},'reject')">拒绝</button>
             </td></tr>`).join('')}</tbody></table></div></div>` : ''}
 
       <div class="card">
@@ -990,7 +990,7 @@
               ? u.classes.map((n) => `<span class="tag">${A.esc(n)}</span>`).join('')
               : '<span class="muted small">—</span>'}</td>
             <td class="num small">${u.solved}</td>
-            <td class="num"><b style="color:#b45309">${u.points}</b></td>
+            <td class="num"><b style="color:var(--amber)">${u.points}</b></td>
             <td class="small muted">${A.fmtDate(u.created_at)}</td>
             <td class="num">
               <button class="btn btn-sm btn-ghost" onclick="V.adAdjust(${u.id},'${A.esc(u.display_name)}')">调积分</button>
@@ -1000,7 +1000,7 @@
                 : `<button class="btn btn-sm btn-ghost" onclick="V.adUserAct(${u.id},'set_role','admin')">设为管理员</button>`}
               ${u.status === 'banned'
                 ? `<button class="btn btn-sm btn-ghost" onclick="V.adUserAct(${u.id},'unban')">解封</button>`
-                : (u.role !== 'admin' ? `<button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adUserAct(${u.id},'ban')">封禁</button>` : '')}
+                : (u.role !== 'admin' ? `<button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adUserAct(${u.id},'ban')">封禁</button>` : '')}
             </td></tr>`).join('')}</tbody></table></div>
       </div>`;
   };
@@ -1056,7 +1056,7 @@
       if (password.length < 6) return A.toast('密码至少 6 位', 'err');
     }
     const extra = action === 'delete'
-      ? '<br><span class="small" style="color:#dc2626">会同时删除这些学生的提交记录、积分流水、兑换记录和讨论帖，操作不可恢复。</span>'
+      ? '<br><span class="small" style="color:var(--red)">会同时删除这些学生的提交记录、积分流水、兑换记录和讨论帖，操作不可恢复。</span>'
       : '<br><span class="small muted">管理员账号与当前登录账号会自动跳过。</span>';
     const ok = await A.confirm(
       `确定对选中的 <b>${ids.length}</b> 个账号执行「${labels[action]}」吗？${extra}`,
@@ -1122,7 +1122,7 @@
             <div class="flex" style="gap:6px">
               <button class="btn btn-sm btn-primary" onclick="V.classMembers(${c.id})">成员管理</button>
               <button class="btn btn-sm btn-ghost" onclick="V.classForm(${c.id})">重命名</button>
-              <button class="btn btn-sm btn-ghost right" style="color:#dc2626" onclick="V.delClass(${c.id})">删除</button>
+              <button class="btn btn-sm btn-ghost right" style="color:var(--red)" onclick="V.delClass(${c.id})">删除</button>
             </div>
           </div>
         </div>`).join('')}</div>`
@@ -1282,7 +1282,7 @@
     const th = document.getElementById('plagTh');
     const box = document.getElementById('plagResult');
     if (!sel || !box) return;
-    box.innerHTML = '<div style="padding:36px;text-align:center;color:#9aa3b5">正在比对代码，请稍候…</div>';
+    box.innerHTML = '<div style="padding:36px;text-align:center;color:var(--muted)">正在比对代码，请稍候…</div>';
     let d;
     try {
       d = await A.get(`/api/admin/plagiarism?problem_id=${sel.value}&threshold=${th.value}`);
@@ -1443,12 +1443,12 @@
         <div class="card-head"><h3>导入结果</h3><span class="small muted right">共读取 ${r.total} 份题面</span></div>
         <div class="card-body" style="padding:16px 18px">
           <div class="flex" style="gap:26px;flex-wrap:wrap">
-            <div class="stat"><b style="color:#15803d">${r.created}</b><span>新增题目</span></div>
-            <div class="stat"><b style="color:#b45309">${r.skipped}</b><span>跳过</span></div>
-            <div class="stat"><b style="color:#0369a1">${r.testcases}</b><span>测试点</span></div>
+            <div class="stat"><b style="color:var(--green)">${r.created}</b><span>新增题目</span></div>
+            <div class="stat"><b style="color:var(--amber)">${r.skipped}</b><span>跳过</span></div>
+            <div class="stat"><b style="color:var(--blue)">${r.testcases}</b><span>测试点</span></div>
             <div class="stat"><b>${r.issue_count}</b><span>需查看</span></div>
           </div>
-          ${(r.no_case || []).length ? `<p class="small" style="margin:12px 0 0;padding:9px 12px;background:#fffbeb;border-radius:8px">
+          ${(r.no_case || []).length ? `<p class="small" style="margin:12px 0 0;padding:9px 12px;background:var(--amber-soft);border-radius:8px">
             ⚠️ 这些题目还没有测试数据，学生提交会无法评测：<b>${r.no_case.map(A.esc).join('、')}</b></p>` : ''}
         </div>
         ${issues.length ? `<div class="table-wrap" style="border-top:1px solid var(--border)">
@@ -1529,9 +1529,9 @@
           <span class="small muted right">共读取 ${r.total} 行</span></div>
         <div class="card-body" style="padding:16px 18px">
           <div class="flex" style="gap:30px;flex-wrap:wrap">
-            <div class="stat"><b style="color:#15803d">${r.created}</b><span>新增账号</span></div>
-            <div class="stat"><b style="color:#0369a1">${r.updated}</b><span>已更新</span></div>
-            <div class="stat"><b style="color:#b45309">${r.skipped}</b><span>跳过</span></div>
+            <div class="stat"><b style="color:var(--green)">${r.created}</b><span>新增账号</span></div>
+            <div class="stat"><b style="color:var(--blue)">${r.updated}</b><span>已更新</span></div>
+            <div class="stat"><b style="color:var(--amber)">${r.skipped}</b><span>跳过</span></div>
             <div class="stat"><b>${r.issue_count}</b><span>问题行</span></div>
           </div>
         </div>
@@ -1572,7 +1572,7 @@
           <td class="num">
             <a class="btn btn-sm" href="/api/admin/export/grades?scope=contest&id=${c.id}">导出</a>
             <button class="btn btn-sm" onclick="V.adminEditContest(${c.id})">编辑</button>
-            <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adDelContest(${c.id})">删除</button>
+            <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelContest(${c.id})">删除</button>
           </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('还没有竞赛')}</td></tr>`}</tbody>
       </table></div></div>`;
   };
@@ -1861,7 +1861,7 @@
           <td class="num">
             <a class="btn btn-sm" href="/api/admin/export/grades?scope=assignment&id=${a.id}">导出成绩</a>
             <button class="btn btn-sm" onclick="V.adminEditAssignment(${a.id})">编辑</button>
-            <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adDelAssignment(${a.id})">删除</button>
+            <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelAssignment(${a.id})">删除</button>
           </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('还没有作业')}</td></tr>`}</tbody>
       </table></div></div>`;
   };
@@ -1958,7 +1958,7 @@
           <td class="num small">${r.downloads}</td>
           <td class="num">
             <a class="btn btn-sm" href="/api/resources/${r.id}/download" ${r.kind === 'link' ? 'target="_blank"' : ''}>预览</a>
-            <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.delResource(${r.id})">删除</button>
+            <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.delResource(${r.id})">删除</button>
           </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('还没有资料')}</td></tr>`}</tbody>
       </table></div></div>`;
   };
@@ -1981,12 +1981,12 @@
           <td><div class="cell-title">${A.esc(it.name)}</div>
             <div class="cell-sub">${A.esc(it.description || '')}</div></td>
           <td class="small">${A.esc(it.category)}</td>
-          <td class="num"><b style="color:#b45309">${it.cost}</b></td>
+          <td class="num"><b style="color:var(--amber)">${it.cost}</b></td>
           <td class="num small">${it.stock < 0 ? '不限' : it.stock}</td>
           <td>${it.visible ? '<span class="badge ok">上架</span>' : '<span class="badge">下架</span>'}</td>
           <td class="num">
             <button class="btn btn-sm" onclick="V.adminEditItem(${it.id})">编辑</button>
-            <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adDelItem(${it.id})">删除</button>
+            <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelItem(${it.id})">删除</button>
           </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('商城为空')}</td></tr>`}</tbody>
       </table></div></div>`;
   };
@@ -2078,7 +2078,7 @@
           <td class="num">
             ${r.status === 'pending' ? `
               <button class="btn btn-sm btn-primary" onclick="V.adHandleRed(${r.id},'approved')">受理</button>
-              <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adHandleRed(${r.id},'rejected')">驳回退分</button>`
+              <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adHandleRed(${r.id},'rejected')">驳回退分</button>`
               : r.status === 'approved' ? `<button class="btn btn-sm" onclick="V.adHandleRed(${r.id},'delivered')">标记已领取</button>`
               : `<span class="small muted">${A.esc(r.admin_note || '已处理')}</span>`}
           </td></tr>`).join('')}</tbody></table></div></div>`
@@ -2230,7 +2230,7 @@
               <div class="ann-body md">${A.md((a.content || '').slice(0, 160))}</div>
               <div class="small muted">${A.fmtDate(a.created_at)}</div>
             </div>
-            <button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.adDelAnn(${a.id})">删除</button>
+            <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelAnn(${a.id})">删除</button>
           </div>`).join('') || emptyBox('暂无公告')}
         </div></div>`;
   };

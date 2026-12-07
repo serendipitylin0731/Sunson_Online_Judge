@@ -243,7 +243,7 @@
       modal({
         title: opts.title || '确认操作',
         size: 'sm',
-        body: `<p style="margin:0;color:#374151;font-size:13.5px;line-height:1.7">${message}</p>`,
+        body: `<p style="margin:0;color:var(--text-2);font-size:13.5px;line-height:1.7">${message}</p>`,
         footer: `<button class="btn" id="cfNo">取消</button>
                  <button class="btn ${opts.danger ? 'btn-danger' : 'btn-primary'}" id="cfYes">${esc(opts.okText || '确定')}</button>`,
         onMount(el) {
@@ -297,11 +297,29 @@
     chat: '<path d="M20 14.5a2 2 0 0 1-2 2H9l-4 3.2v-3.2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/><path d="M8 8.5h8M8 12h5"/>',
     layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m4.5 12 7.5 4.2 7.5-4.2M4.5 16.5 12 20.7l7.5-4.2"/>',
     scan: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/><path d="M8 10.5h5M10.5 8v5"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
+    moon: '<path d="M20 15a8.5 8.5 0 0 1-11-11A8.5 8.5 0 1 0 20 15Z"/>',
   };
   function icon(name, size) {
     return `<svg viewBox="0 0 24 24" width="${size || 18}" height="${size || 18}" fill="none"
       stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
   }
+
+  function renderThemeToggle() {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    document.querySelectorAll('[data-theme-toggle]').forEach((button) => {
+      button.setAttribute('aria-pressed', String(dark));
+      button.title = dark ? '切换到浅色模式' : '切换到深色模式';
+      button.innerHTML = `<span aria-hidden="true">${icon(dark ? 'sun' : 'moon', 17)}</span>`;
+    });
+  }
+
+  App.toggleTheme = function () {
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('oj_theme', theme); } catch { /* 当前页面仍可切换 */ }
+    renderThemeToggle();
+  };
 
   // ---------------------------------------------------------- 状态
   App.meta = null;
@@ -530,7 +548,7 @@
       if (m) {
         matched = true;
         try {
-          view.innerHTML = '<div style="padding:70px 0;text-align:center;color:#9aa3b5">加载中…</div>';
+          view.innerHTML = '<div style="padding:70px 0;text-align:center;color:var(--muted)">加载中…</div>';
           await fn(m);
         } catch (e) {
           if (token !== renderToken) return;
@@ -563,6 +581,7 @@
 
   // ---------------------------------------------------------- 启动
   App.boot = async function () {
+    renderThemeToggle();
     try { savedSidebarCollapsed = localStorage.getItem('oj_sidebar_collapsed') === '1'; }
     catch { /* 使用默认布局 */ }
     document.body.classList.toggle('sidebar-collapsed', PROBLEM_PATH.test(parseHash().path) || savedSidebarCollapsed);

@@ -133,7 +133,7 @@
             <span class="small muted">${d.reply_count} 条回复</span>
             <span class="right flex" style="gap:6px">
               ${A.isAdmin() ? `<button class="btn btn-sm btn-ghost" onclick="V.pinPost(${d.id})">${d.pinned ? '取消置顶' : '置顶'}</button>` : ''}
-              ${mine ? `<button class="btn btn-sm btn-ghost" style="color:#dc2626" onclick="V.delPost(${d.id})">删除</button>` : ''}
+              ${mine ? `<button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.delPost(${d.id})">删除</button>` : ''}
             </span>
           </div>
         </div>
@@ -154,7 +154,7 @@
                     <button class="btn btn-xs btn-ghost" onclick="V.postLike(${r.id}, ${r.my_like ? 'true' : 'false'}, ${d.id})">
                       ${r.my_like ? '♥' : '♡'} ${r.likes}</button>
                     ${(A.user && (A.user.id === r.user.id || A.user.role === 'admin'))
-                      ? `<button class="btn btn-xs btn-ghost" style="color:#dc2626" onclick="V.delPost(${r.id}, ${d.id})">删除</button>` : ''}
+                      ? `<button class="btn btn-xs btn-ghost" style="color:var(--red)" onclick="V.delPost(${r.id}, ${d.id})">删除</button>` : ''}
                   </span>
                 </div>
                 <div class="md reply-content">${A.md(r.content)}</div>
@@ -216,7 +216,7 @@
 
   // ============================================================ 题目页的题解 / 讨论 tab
   V.problemPosts = async function (box, p) {
-    box.innerHTML = '<div style="padding:24px;text-align:center;color:#9aa3b5">加载中…</div>';
+    box.innerHTML = '<div style="padding:24px;text-align:center;color:var(--muted)">加载中…</div>';
     let d;
     try {
       d = await A.get(`/api/posts?problem_id=${p.id}&page_size=50`);
