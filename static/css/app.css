@@ -441,8 +441,6 @@ table.tbl td.center, table.tbl th.center { text-align: center; }
   background: transparent; color: #0f172a;
   font: 13px/1.65 var(--mono); tab-size: 4; white-space: pre; overflow: auto;
 }
-.home-welcome { max-width: 560px; padding: 28px; }
-.home-welcome p { margin: 8px 0 18px; color: var(--muted); }
 .home-layout, .problem-workspace { display: grid; gap: 18px; align-items: start; }
 .home-layout { grid-template-columns: minmax(0, 1fr) minmax(240px, 300px); }
 .home-main { display: grid; gap: 18px; }

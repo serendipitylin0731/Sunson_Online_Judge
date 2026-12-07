@@ -27,14 +27,21 @@
   // ============================================================ 首页
   V.home = async function () {
     A.setCrumb([{ t: '首页' }]);
-    if (!A.user) {
-      view().innerHTML = `<section class="card home-welcome">
-        <h1>${A.esc(A.meta.settings.site_name)}</h1>
-        <p>登录后查看题库、作业和竞赛</p>
-        <a class="btn btn-primary" href="#/login">登录</a>
-      </section>`;
-      return;
-    }
+    const settings = A.meta.settings;
+    view().innerHTML = `<section class="hero" aria-labelledby="homeTitle">
+      <div class="hero-inner"><div>
+        <div class="hero-eyebrow"><i></i>${A.esc(settings.site_name)} · ${A.esc(settings.site_subtitle || 'Python 在线评测')}</div>
+        <h1 id="homeTitle">开始今天的<span class="accent">代码练习</span></h1>
+        <div class="actions">
+          ${A.user ? `
+            <a class="btn btn-primary btn-lg" href="#/problems">${A.icon('list', 16)} 去题库刷题</a>
+            <a class="btn btn-lg" href="#/contests">${A.icon('trophy', 16)} 查看竞赛</a>`
+            : `<a class="btn btn-primary btn-lg" href="#/login">登录</a>
+              ${settings.registration_open ? '<a class="btn btn-lg" href="#/register">注册新账号</a>' : ''}`}
+        </div>
+      </div></div>
+    </section>`;
+    if (!A.user) return;
     const { running, upcoming } = await A.get('/api/home');
     if (A.route !== '/' || !A.user) return;
     function activities(title, items, soon) {
@@ -51,7 +58,7 @@
       </section>`;
     }
     const announcements = A.meta.announcements || [];
-    view().innerHTML = `<div class="home-layout">
+    view().insertAdjacentHTML('beforeend', `<div class="home-layout">
       <div class="home-main">
         ${activities('正在进行', running, false)}
         ${activities('即将开始 · 24 小时内', upcoming, true)}
@@ -66,7 +73,7 @@
           </article>`).join('') || '<p class="muted">暂无公告</p>'}
         </div>
       </aside>
-    </div>`;
+    </div>`);
   };
 
   // ============================================================ 题库
