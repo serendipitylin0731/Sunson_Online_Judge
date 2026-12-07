@@ -129,7 +129,8 @@ def grade_blanks(answers, keys):
     return 'WA', min(99, round(passed * 100 / len(keys))), 0, detail, '存在未通过的填空'
 
 
-def judge(code: str, testcases, time_limit: int = 1000, memory_limit: int = 256, python: str = None):
+def judge(code: str, testcases, time_limit: int = 1000, memory_limit: int = 256, python: str = None,
+          *, stop_on_failure: bool = False):
     """返回 (status, score, time_used, detail_list, message)"""
     detail = []
     err = syntax_check(code)
@@ -192,6 +193,8 @@ def judge(code: str, testcases, time_limit: int = 1000, memory_limit: int = 256,
                 'time': int(elapsed),
                 'message': msg,
             })
+            if stop_on_failure and st != 'AC':
+                break
 
         score = 100 if passed == total else min(99, round(passed * 100.0 / total))
         return final_status, score, max_time, detail, ('' if final_status == 'AC' else _summary(final_status))

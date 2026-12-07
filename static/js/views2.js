@@ -662,12 +662,13 @@
   };
 
   // ---------- 题目表单
+  const checkingProblemForms = new WeakSet();
   V.adminNewProblem = function () {
     V.pf = {
       id: null, title: '', difficulty: A.meta.difficulties[0], tags: [], time_limit: 1000, memory_limit: 256,
       visible: true, contest_only: false, description: '', input_desc: '', output_desc: '',
       hint: '', source: '', templated: false, code_template: '',
-      score_mode: 'tests', blank_keys: [],
+      score_mode: 'tests', blank_keys: [], reference_code: '',
       samples: [{ input: '', output: '' }], testcases: [{ input: '', output: '' }],
     };
     V.openProblemForm();
@@ -682,7 +683,7 @@
       description: p.description, input_desc: p.input_desc, output_desc: p.output_desc,
       hint: p.hint, source: p.source,
       templated: Boolean(p.code_template), code_template: p.code_template || '',
-      score_mode: p.score_mode || 'tests', blank_keys: p.blank_keys || [],
+      score_mode: p.score_mode || 'tests', blank_keys: p.blank_keys || [], reference_code: p.reference_code || '',
       samples: (p.samples && p.samples.length) ? p.samples : [{ input: '', output: '' }],
       testcases: (p.testcases && p.testcases.length) ? p.testcases : [{ input: '', output: '' }],
     };
@@ -696,7 +697,7 @@
       size: 'lg',
       body: V.problemFormHtml(),
       footer: `<button class="btn" onclick="App.closeModal()">取消</button>
-        <button class="btn btn-primary" onclick="V.saveProblem()">保存题目</button>`,
+        <button class="btn btn-primary" id="pfSaveBtn" onclick="V.saveProblem()">保存题目</button>`,
     });
   };
 
@@ -791,7 +792,8 @@
         </div></div>
       ${byBlank ? `<div class="hint">答案包使用 1.txt、2.txt 依次对应每一空，每行填一种答案。
         ${f.blank_keys.length ? '已加载 ' + f.blank_keys.length + ' 个空的答案。' : '请选择答案包。'}</div>` : `
-      <div class="hint" style="margin-bottom:8px">测试包包含同名的 .in 和 .out 文件，每个测试点等分。</div>
+      <div class="hint" style="margin-bottom:8px">测试包根目录放标程 main.py 和成对的 .in、.out 文件。标程全 AC 后才可保存测试点。
+        ${f.reference_code ? '已载入标程。' : ''}</div>
       <div style="max-height:320px;overflow:auto;padding-right:4px">
       ${f.testcases.map((t, i) => `<div style="display:grid;grid-template-columns:34px 1fr 1fr 34px;gap:8px;margin-bottom:8px;align-items:start">
         <div class="mono small muted" style="padding-top:8px">#${i + 1}</div>
@@ -857,8 +859,15 @@
     if (!file) return;
     const form = V.pf;
     document.getElementById('pfArchive').value = '';
+    if (checkingProblemForms.has(form)) return A.toast('正在验题，请稍候');
+    const button = document.getElementById('pfSaveBtn');
     const fd = new FormData();
     fd.append('file', file);
+    fd.append('time_limit', form.time_limit);
+    fd.append('memory_limit', form.memory_limit);
+    checkingProblemForms.add(form);
+    button.disabled = true;
+    A.toast('正在检查数据包与标程…');
     try {
       const r = await A.api('POST', '/api/admin/problems/testcases/preview', fd);
       if (V.pf !== form || !document.getElementById('pfArchive')) return;
@@ -872,10 +881,12 @@
       const cases = enteredCases(form.testcases);
       if (cases.length + r.testcases.length > 2000) return A.toast('每题最多 2000 个测试点', 'err');
       form.score_mode = 'tests';
+      form.reference_code = r.reference_code;
       form.testcases = cases.concat(r.testcases.map((t) => ({ ...t, imported: true })));
       V.refreshPf();
-      A.toast(`已追加 ${r.testcases.length} 个测试点，保存题目后生效`);
+      A.toast(`标程 AC，已追加 ${r.testcases.length} 个测试点，保存题目后生效`);
     } catch (e) { A.toast(e.message, 'err'); }
+    finally { checkingProblemForms.delete(form); button.disabled = false; }
   };
 
   V.refreshPf = function () {
@@ -888,22 +899,34 @@
 
   V.saveProblem = async function () {
     const f = V.pf;
+    if (checkingProblemForms.has(f)) return A.toast('正在验题，请稍候');
     f.title = (document.getElementById('fTitle') || {}).value || f.title;
     if (!f.title.trim()) return A.toast('请填写题目标题', 'err');
     if (f.templated && !f.code_template.trim()) return A.toast('请填写代码模板并标记可编辑区域', 'err');
     const cases = enteredCases(f.testcases).map(({ input, output }) => ({ input, output }));
     const scoreMode = f.templated ? f.score_mode : 'tests';
     if (scoreMode === 'tests' && !cases.length) return A.toast('至少需要一个测试点', 'err');
+    if (scoreMode === 'tests' && !f.id && !f.reference_code) return A.toast('请导入含标程 main.py 的测试数据包', 'err');
     if (scoreMode === 'blanks' && !f.blank_keys.length) return A.toast('请导入填空答案包', 'err');
     const { templated, ...problem } = f;
     const payload = { ...problem, code_template: templated ? f.code_template : '', score_mode: scoreMode, testcases: cases };
+    const button = document.getElementById('pfSaveBtn');
+    checkingProblemForms.add(f);
+    button.disabled = true;
+    button.textContent = '检查并保存…';
     try {
       if (f.id) await A.put('/api/admin/problems/' + f.id, payload);
       else await A.post('/api/admin/problems', payload);
-      A.closeModal(); A.toast('题目已保存');
+      if (button.isConnected) A.closeModal();
+      A.toast('题目已保存');
       await A.refreshMeta();
       if (A.route.startsWith('/admin')) V.admin(); else A.rerender();
     } catch (e) { A.toast(e.message, 'err'); }
+    finally {
+      checkingProblemForms.delete(f);
+      button.disabled = false;
+      button.textContent = '保存题目';
+    }
   };
 
   // ---------- 用户管理
@@ -1367,12 +1390,12 @@
     standard: {
       title: '普通编程题', detail: '提交完整程序', template: 'template.md',
       markupHelp: '用 Markdown 填写题目描述、输入输出格式和样例。',
-      dataLabel: '测试数据包', dataHelp: '每组测试点使用一对同名文件，如 1.in 和 1.out。',
+      dataLabel: '测试数据包', dataHelp: '根目录放标程 main.py 和成对的 .in、.out 文件。标程须全 AC。',
     },
     fill_tests: {
       title: '代码填空 · 测试点计分', detail: '运行补全后的代码', template: 'template-fill-tests.md',
       markupHelp: '在「代码模板」章节用 {{填空}} 标记表达式，或用成对的自由编辑标记指定代码区。',
-      sample: 'sample-fill.zip', dataLabel: '测试数据包', dataHelp: '每组测试点使用一对同名文件，如 1.in 和 1.out。',
+      sample: 'sample-fill.zip', dataLabel: '测试数据包', dataHelp: '根目录放完整标程 main.py 和成对的 .in、.out 文件。标程须全 AC。',
     },
     fill_blanks: {
       title: '代码填空 · 按空计分', detail: '逐空匹配标准答案', template: 'template-fill-blanks.md',
@@ -1448,17 +1471,17 @@
             <div class="pimp-guide">
               <p>每道题用一个 <code>题目标题.md</code>。配套数据包与题面放在同一目录，使用相同的文件名主体。</p>
               <dl class="pimp-batch-types">
-                <div><dt>普通编程题</dt><dd>数据包内放同名的 <code>.in</code> 和 <code>.out</code>。</dd></div>
-                <div><dt>代码填空 · 测试点计分</dt><dd>题面包含「代码模板」，数据包内放 <code>.in</code> 和 <code>.out</code>。</dd></div>
+                <div><dt>普通编程题</dt><dd>数据包根目录放 <code>main.py</code> 和成对的 <code>.in</code>、<code>.out</code>。</dd></div>
+                <div><dt>代码填空 · 测试点计分</dt><dd>题面包含「代码模板」，数据包也须提供通过测试的 <code>main.py</code>。</dd></div>
                 <div><dt>代码填空 · 按空计分</dt><dd>题面包含「代码模板」，答案包内放 <code>1.txt</code>、<code>2.txt</code> 等。</dd></div>
               </dl>
               <details class="pimp-example">
                 <summary>查看题目包目录示例</summary>
                 <pre class="code">周练.zip
 ├─ 两数之和.md
-├─ 两数之和.zip          内含 1.in、1.out
+├─ 两数之和.zip          内含 main.py、1.in、1.out
 ├─ 统计偶数的个数.md
-├─ 统计偶数的个数.zip    内含 1.in、1.out
+├─ 统计偶数的个数.zip    内含 main.py、1.in、1.out
 ├─ 拆分两位数.md
 └─ 拆分两位数.zip        内含 1.txt、2.txt</pre>
               </details>
@@ -1517,7 +1540,7 @@
       find('pimpDataHelp').textContent = `.zip 或 .rar，最大 32 MB。${kind.dataHelp}`;
       find('pimpSinglePackHelp').textContent = blanks
         ? '根目录直接放一个 .md 和 1.txt、2.txt 等答案文件。最大 32 MB。'
-        : '根目录直接放一个 .md 和成对的 .in、.out 文件。最大 32 MB。';
+        : '根目录直接放一份 .md、标程 main.py 和成对的 .in、.out。标程须全 AC。最大 32 MB。';
       button.textContent = single ? '导入单题' : '导入题目包';
       form.querySelectorAll('.pimp-choice').forEach((choice) => {
         choice.classList.toggle('on', choice.querySelector('input').checked);
@@ -1556,7 +1579,7 @@
       result.replaceChildren();
       find('pimpFields').disabled = true;
       button.disabled = true;
-      button.textContent = '导入中…';
+      button.textContent = '验题并导入中…';
       let report;
       try {
         report = await A.api('POST', PROBLEM_IMPORT_URL + 'import', fd);

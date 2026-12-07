@@ -159,6 +159,7 @@ CREATE TABLE IF NOT EXISTS problems (
     code_template TEXT NOT NULL DEFAULT '',
     score_mode TEXT NOT NULL DEFAULT 'tests',
     blank_keys TEXT NOT NULL DEFAULT '[]',
+    reference_code TEXT NOT NULL DEFAULT '',
     created_by INTEGER,
     created_at TEXT NOT NULL
 );
@@ -395,6 +396,7 @@ MIGRATIONS = [
     ('problems', 'code_template', "ALTER TABLE problems ADD COLUMN code_template TEXT NOT NULL DEFAULT ''"),
     ('problems', 'score_mode', "ALTER TABLE problems ADD COLUMN score_mode TEXT NOT NULL DEFAULT 'tests'"),
     ('problems', 'blank_keys', "ALTER TABLE problems ADD COLUMN blank_keys TEXT NOT NULL DEFAULT '[]'"),
+    ('problems', 'reference_code', "ALTER TABLE problems ADD COLUMN reference_code TEXT NOT NULL DEFAULT ''"),
     ('submissions', 'blank_response', "ALTER TABLE submissions ADD COLUMN blank_response TEXT NOT NULL DEFAULT ''"),
     ('submissions', 'template_version', "ALTER TABLE submissions ADD COLUMN template_version TEXT NOT NULL DEFAULT ''"),
     ('users', 'name_locked', "ALTER TABLE users ADD COLUMN name_locked INTEGER NOT NULL DEFAULT 0"),

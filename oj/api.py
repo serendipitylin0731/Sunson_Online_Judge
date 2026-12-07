@@ -1594,64 +1594,32 @@ def api_admin_problem_tag_change(req):
         return {'ok': True}
 
 
-def _problem_payload(b):
-    title = (b.get('title') or '').strip()
-    need(1 <= len(title) <= 80, '标题长度需为 1-80 字')
-    diff = db.normalize_difficulty(b.get('difficulty') or db.DIFFICULTIES[0])
-    need(diff in db.DIFFICULTIES, '难度值不合法')
+def _problem_payload(body):
     try:
-        template = code_template.validate(b.get('code_template', ''))
-        score_mode = b.get('score_mode', 'tests')
-        need(score_mode in ('tests', 'blanks'), '计分方式不正确')
-        keys = []
-        if score_mode == 'blanks':
-            count = code_template.blank_count(template)
-            raw_keys = b.get('blank_keys')
-            need(count and isinstance(raw_keys, list) and len(raw_keys) == count,
-                 '按空计分需要与模板填空数量一致的答案文件')
-            for alternatives in raw_keys:
-                need(isinstance(alternatives, list) and alternatives and all(
-                    isinstance(a, str) and a.strip() and len(a.splitlines()) == 1 for a in alternatives),
-                    '每个空至少需要一条单行答案')
-                keys.append(list(dict.fromkeys(a.strip() for a in alternatives)))
-    except code_template.TemplateError as exc:
+        return problem_import.problem_payload(body)
+    except problem_import.ImportProblem as exc:
         raise ApiError(str(exc)) from None
-    raw_tags = b.get('tags') or []
-    need(isinstance(raw_tags, list), '标签格式不正确')
-    tags = list(dict.fromkeys(t.strip() for t in raw_tags if isinstance(t, str) and t.strip()))[:8]
-    samples = []
-    for s in (b.get('samples') or [])[:10]:
-        samples.append({'input': str(s.get('input', '')), 'output': str(s.get('output', ''))})
-    raw_cases = b.get('testcases') or []
-    need(isinstance(raw_cases, list) and len(raw_cases) <= problem_import.MAX_TESTCASES,
-         '每题最多 %d 个测试点' % problem_import.MAX_TESTCASES)
-    tcs = []
-    for t in raw_cases:
-        need(isinstance(t, dict), '测试点格式不正确')
-        tcs.append({'input': str(t.get('input', '')), 'output': str(t.get('output', ''))})
-    return {
-        'title': title, 'difficulty': diff, 'tags': json.dumps(tags, ensure_ascii=False),
-        'description': b.get('description') or '', 'input_desc': b.get('input_desc') or '',
-        'output_desc': b.get('output_desc') or '', 'samples': json.dumps(samples, ensure_ascii=False),
-        'hint': b.get('hint') or '', 'source': (b.get('source') or '')[:40],
-        'time_limit': max(100, min(20000, int(b.get('time_limit') or 1000))),
-        'memory_limit': max(16, min(1024, int(b.get('memory_limit') or 256))),
-        'visible': 1 if b.get('visible', True) else 0,
-        'contest_only': 1 if b.get('contest_only') else 0,
-        'code_template': template,
-        'score_mode': score_mode, 'blank_keys': json.dumps(keys, ensure_ascii=False),
-    }, tcs
+
+
+def _verify_problem_tests(metadata, cases):
+    if cases and metadata['score_mode'] == 'tests':
+        try:
+            problem_import.verify_reference(
+                metadata['reference_code'], cases, metadata['time_limit'], metadata['memory_limit'],
+                samples=jl(metadata['samples'], []), python=judge_interpreter())
+        except problem_import.ImportProblem as exc:
+            raise ApiError(str(exc)) from None
 
 
 def _insert_problem(conn, d, tcs, user_id):
     cur = conn.execute(
         'INSERT INTO problems(title,difficulty,tags,description,input_desc,output_desc,samples,hint,'
-        'source,time_limit,memory_limit,visible,contest_only,code_template,score_mode,blank_keys,created_by,created_at) '
-        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'source,time_limit,memory_limit,visible,contest_only,code_template,score_mode,blank_keys,reference_code,created_by,created_at) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         (d['title'], d['difficulty'], d['tags'], d['description'], d['input_desc'],
          d['output_desc'], d['samples'], d['hint'], d['source'], d['time_limit'],
          d['memory_limit'], d['visible'], d['contest_only'], d['code_template'],
-         d['score_mode'], d['blank_keys'], user_id, db.now_str()))
+         d['score_mode'], d['blank_keys'], d['reference_code'], user_id, db.now_str()))
     pid = cur.lastrowid
     db.register_problem_tags(conn, jl(d['tags'], []))
     conn.executemany('INSERT INTO testcases(problem_id,input,output,ordinal) VALUES(?,?,?,?)',
@@ -1662,29 +1630,47 @@ def _insert_problem(conn, d, tcs, user_id):
 @route('POST', r'/api/admin/problems', auth='admin')
 def api_admin_problem_create(req):
     d, tcs = _problem_payload(req.body)
+    _verify_problem_tests(d, tcs)
     with db.get_conn() as conn:
         return {'id': _insert_problem(conn, d, tcs, req.user['id'])}
+
+
+def _problem_edit_snapshot(conn, pid):
+    problem = db.one(conn.execute('SELECT * FROM problems WHERE id=?', (pid,)))
+    need(problem, '题目不存在', 404)
+    cases = db.rows(conn.execute('SELECT input,output FROM testcases WHERE problem_id=? ORDER BY ordinal,id', (pid,)))
+    return problem, cases
 
 
 @route('PUT', r'/api/admin/problems/(\d+)', auth='admin')
 def api_admin_problem_update(req):
     pid = int(req.params[0])
     with db.get_conn() as conn:
+        conn.execute('BEGIN')
+        current, old_cases = _problem_edit_snapshot(conn, pid)
+    payload = {**current, 'blank_keys': jl(current['blank_keys'], []),
+               'samples': jl(current['samples'], []), 'tags': jl(current['tags'], []),
+               'testcases': old_cases, **req.body}
+    d, tcs = _problem_payload(payload)
+    changed_tests = tcs != old_cases
+    changed_reference = d['reference_code'] != current['reference_code']
+    changed_limits_or_samples = any(d[key] != current[key] for key in ('time_limit', 'memory_limit', 'samples'))
+    if (changed_tests or changed_reference or current['score_mode'] != d['score_mode']
+            or (d['reference_code'] and changed_limits_or_samples)):
+        _verify_problem_tests(d, tcs)
+    with db.get_conn() as conn:
         conn.execute('BEGIN IMMEDIATE')
-        current = db.one(conn.execute('SELECT code_template,score_mode,blank_keys FROM problems WHERE id=?', (pid,)))
-        need(current, '题目不存在', 404)
-        current['blank_keys'] = jl(current['blank_keys'], [])
-        d, tcs = _problem_payload({**current, **req.body})
+        need(_problem_edit_snapshot(conn, pid) == (current, old_cases), '验题期间题目已被修改，请刷新后重试', 409)
         conn.execute(
             'UPDATE problems SET title=?,difficulty=?,tags=?,description=?,input_desc=?,output_desc=?,'
             'samples=?,hint=?,source=?,time_limit=?,memory_limit=?,visible=?,contest_only=?,'
-            'code_template=?,score_mode=?,blank_keys=? WHERE id=?',
+            'code_template=?,score_mode=?,blank_keys=?,reference_code=? WHERE id=?',
             (d['title'], d['difficulty'], d['tags'], d['description'], d['input_desc'],
              d['output_desc'], d['samples'], d['hint'], d['source'], d['time_limit'],
              d['memory_limit'], d['visible'], d['contest_only'],
-             d['code_template'], d['score_mode'], d['blank_keys'], pid))
+             d['code_template'], d['score_mode'], d['blank_keys'], d['reference_code'], pid))
         db.register_problem_tags(conn, jl(d['tags'], []))
-        if 'testcases' in req.body:
+        if changed_tests:
             conn.execute('DELETE FROM testcases WHERE problem_id=?', (pid,))
             for i, t in enumerate(tcs):
                 conn.execute('INSERT INTO testcases(problem_id,input,output,ordinal) VALUES(?,?,?,?)',
@@ -1976,10 +1962,6 @@ def api_admin_users_import(req):
 # =====================================================================
 # Markdown 题目导入
 # =====================================================================
-PROBLEM_IMPORT_MAX = 300
-IMPORT_PROBLEM_KINDS = {'standard', 'fill_tests', 'fill_blanks'}
-
-
 @route('GET', r'/api/admin/problems/template', auth='admin')
 @route('GET', r'/api/admin/problems/template\.md', auth='admin')
 def api_admin_problem_markdown_template(req):
@@ -2012,93 +1994,23 @@ def api_admin_testcases_preview(req):
     try:
         data, _ = problem_import.archive_grading_data(
             file['content'], PurePosixPath(file['filename']).suffix.lower())
+        if data['score_mode'] == 'tests':
+            time_limit, memory_limit = problem_import.problem_limits(req.body)
+            data['reference_check'] = problem_import.verify_reference(
+                data['reference_code'], data['testcases'], time_limit, memory_limit, python=judge_interpreter())
     except problem_import.ImportProblem as exc:
         raise ApiError(str(exc)) from None
     return data
 
 
-def _markdown_import(req, file, suffix):
-    prepared, issues = [], []
-    remaining_bytes = problem_import.MAX_TEST_BYTES
-    mode = req.body.get('import_mode')
-    expected_kind = req.body.get('problem_kind')
-
-    def stage(index, name, markup, case_upload=None, direct_data=None):
-        nonlocal remaining_bytes
-        data = problem_import.markdown_problem(markup, name)
-        grading = None
-        if case_upload:
-            grading, used = problem_import.archive_grading_data(*case_upload, remaining_bytes)
-        elif direct_data:
-            grading, used = problem_import.read_grading_data(*direct_data, remaining_bytes)
-        if grading is not None:
-            remaining_bytes -= used
-            declared = data.get('score_mode')
-            need(not declared or declared == grading['score_mode'],
-                 '题面声明按空计分，请放入 1.txt、2.txt 等答案文件' if declared == 'blanks'
-                 else '题面声明测试点计分，请放入同名的 .in 和 .out 文件')
-            data.update(grading)
-        templated = bool(data.get('code_template', '').strip())
-        if expected_kind == 'standard':
-            need(not templated, '题面包含代码模板，请选择对应的代码填空题型')
-        elif expected_kind:
-            need(templated, '代码填空题的 Markdown 必须包含「## 代码模板」章节和 Python 代码块')
-            if expected_kind == 'fill_blanks':
-                need(grading and data.get('score_mode') == 'blanks',
-                     '按空计分需要从 1.txt 开始连续编号的答案文件')
-            else:
-                need(data.get('score_mode') != 'blanks', '测试点计分需要同名的 .in 和 .out 文件')
-        if data.get('score_mode') == 'blanks':
-            need(grading, '按空计分题缺少答案文件，请按 1.txt、2.txt 等顺序放入压缩包')
-        metadata, cases = _problem_payload(data)
-        prepared.append((index, metadata, cases))
-
+def _markdown_import(req, file):
+    archive = req.files.get('archive')
+    companion = (archive['filename'], archive['content']) if archive else None
     try:
-        if suffix == '.md':
-            archive = req.files.get('archive')
-            case_upload = ((archive['content'], PurePosixPath(archive['filename']).suffix.lower())
-                           if archive else None)
-            stage(1, file['filename'], file['content'], case_upload)
-            total = 1
-        else:
-            wanted = {'.md', *problem_import.ARCHIVE_SUFFIXES, *problem_import.GRADING_SUFFIXES}
-            with problem_import.archive_files(file['content'], suffix, wanted) as (archive, files):
-                markdowns = sorted(name for name in files if name.endswith('.md'))
-                packages = {name for name in files if name.endswith(problem_import.ARCHIVE_SUFFIXES)}
-                grading_files = {name: entry for name, entry in files.items() if problem_import.is_grading_entry(name)}
-                total = len(markdowns)
-                need(total, '题目包中缺少 .md 题面。测试包或答案包请上传到单题导入对应的数据栏')
-                need(total <= PROBLEM_IMPORT_MAX, '压缩包最多支持 %d 道 Markdown 题目' % PROBLEM_IMPORT_MAX)
-                need(mode != 'single' or total == 1, '单题整包只能包含一个 Markdown 题面，多道题请选择「批量导入」')
-                need(total == 1 or not grading_files, '题目包包含多个题面，请把每道题的数据放入与其题面同名的 ZIP/RAR')
-                included = set(markdowns) | packages | grading_files.keys()
-                need(sum(files[name].file_size for name in included) <= problem_import.MAX_TEST_BYTES,
-                     '题面和数据文件解压后合计不能超过 64 MB')
-                direct_data = (archive, grading_files) if grading_files else None
-                matched = set()
-                for i, name in enumerate(markdowns, 1):
-                    entry = files[name]
-                    companions = [name[:-3] + ext for ext in problem_import.ARCHIVE_SUFFIXES
-                                  if name[:-3] + ext in files]
-                    matched.update(companions)
-                    try:
-                        if len(companions) > 1:
-                            raise problem_import.ImportProblem('同名 ZIP 和 RAR 同时存在，请只保留一个')
-                        if companions and direct_data:
-                            raise problem_import.ImportProblem('同时发现直接存放的数据和同名数据包，请保留一种')
-                        case_upload = None
-                        if companions:
-                            pair = companions[0]
-                            case_upload = (problem_import.read_entry(archive, files[pair],
-                                                                    problem_import.MAX_ARCHIVE_BYTES),
-                                           PurePosixPath(pair).suffix)
-                        markup = problem_import.read_entry(archive, entry, problem_import.MAX_MARKDOWN_BYTES)
-                        stage(i, entry.filename, markup, case_upload, direct_data)
-                    except (problem_import.ImportProblem, ApiError) as exc:
-                        issues.append({'row': i, 'title': entry.filename, 'kind': 'error', 'reason': str(exc)})
-                for name in sorted(packages - matched):
-                    issues.append({'row': '—', 'title': files[name].filename, 'kind': 'warn',
-                                   'reason': '同目录下没有同名的 Markdown 题面，测试包已跳过'})
+        prepared, issues, total = problem_import.prepare_problems(
+            file['filename'], file['content'], companion=companion,
+            mode=req.body.get('import_mode'), expected_kind=req.body.get('problem_kind'),
+            python=judge_interpreter())
     except problem_import.ImportProblem as exc:
         raise ApiError(str(exc)) from None
 
@@ -2132,16 +2044,7 @@ def _markdown_import(req, file, suffix):
 def api_admin_problems_import(req):
     file = req.files.get('file')
     need(file, '请选择 Markdown 题面或 ZIP/RAR 压缩包')
-    suffix = PurePosixPath(file['filename']).suffix.lower()
-    need(suffix == '.md' or suffix in problem_import.ARCHIVE_SUFFIXES,
-         '题目导入支持 .md、.zip 和 .rar 文件')
-    mode = req.body.get('import_mode')
-    kind = req.body.get('problem_kind')
-    need(mode in (None, 'single', 'batch'), '请选择单题导入或批量导入')
-    need(kind is None or (mode == 'single' and isinstance(kind, str) and kind in IMPORT_PROBLEM_KINDS),
-         '请选择单题导入的题型')
-    need(mode != 'batch' or suffix in problem_import.ARCHIVE_SUFFIXES, '批量导入须上传 ZIP 或 RAR 题目包')
-    return _markdown_import(req, file, suffix)
+    return _markdown_import(req, file)
 
 
 # ---------- 作业与竞赛选题
