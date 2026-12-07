@@ -30,7 +30,8 @@ MAX_TEST_FILE_BYTES = 8 * 1024 * 1024
 MAX_TEST_BYTES = 64 * 1024 * 1024
 MAX_TESTCASES = 2000
 ARCHIVE_SUFFIXES = ('.zip', '.rar')
-TEXT_SECTIONS = {'题目描述': 'description', '输入格式': 'input_desc', '输出格式': 'output_desc', '提示': 'hint'}
+TEXT_SECTIONS = {'题目描述': 'description', '输入格式': 'input_desc', '输出格式': 'output_desc',
+                 '提示': 'hint', '代码模板': 'code_template'}
 TEXT_FIELDS = {'difficulty', 'tags', 'source'}
 NUMBER_FIELDS = {'time_limit': (100, 20000), 'memory_limit': (16, 1024)}
 BOOL_FIELDS = {'visible', 'contest_only'}
@@ -48,7 +49,7 @@ def _closing_fence(line, opening):
             and not match[2].strip())
 
 
-def _sample_text(lines, heading):
+def _fenced_text(lines, heading):
     lines = '\n'.join(lines).strip('\n').split('\n')
     opening = FENCE.fullmatch(lines[0])
     if (len(lines) < 2 or not opening or not _closing_fence(lines[-1], opening[1])
@@ -135,7 +136,8 @@ def markdown_problem(content, filename):
     samples = {}
     for heading, body in sections.items():
         if heading in TEXT_SECTIONS:
-            values[TEXT_SECTIONS[heading]] = '\n'.join(body).strip('\n')
+            values[TEXT_SECTIONS[heading]] = (_fenced_text(body, heading) if heading == '代码模板'
+                                              else '\n'.join(body).strip('\n'))
             continue
         field, number = SAMPLE_HEADING.fullmatch(heading).groups()
         number = int(number)
@@ -145,7 +147,7 @@ def markdown_problem(content, filename):
         key = 'input' if field == '输入' else 'output'
         if key in parts:
             raise ImportProblem('「%s」章节重复' % heading)
-        parts[key] = _sample_text(body, heading)
+        parts[key] = _fenced_text(body, heading)
     for number, sample in samples.items():
         if len(sample) != 2:
             raise ImportProblem('样例 %d 必须同时填写输入和输出' % number)

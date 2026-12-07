@@ -16,6 +16,7 @@ import sqlite3
 import datetime
 import threading
 import traceback
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
@@ -24,6 +25,7 @@ import judge
 import xlsx
 import plagiarism
 import problem_import
+import code_template
 
 ROUTES = []
 
@@ -121,6 +123,7 @@ def problem_card(p, status_map=None):
         'id': p['id'], 'title': p['title'], 'difficulty': p['difficulty'], 'tags': tags,
         'submit_count': p.get('submit_count', 0), 'ac_count': p.get('ac_count', 0),
         'visible': p['visible'], 'contest_only': p['contest_only'],
+        'has_code_template': bool(p.get('code_template')),
         'my_status': (status_map or {}).get(p['id'], ''),
     }
 
@@ -570,6 +573,7 @@ def api_problem_detail(req):
             'submit_count': submit_count, 'ac_count': ac_users, 'testcase_count': tc_count,
             'post_count': post_count, 'solution_count': solution_count,
             'contest_only': p['contest_only'], 'visible': p['visible'],
+            'editor': code_template.editor(p['code_template']) if p['code_template'] else None,
             'my_best': None,
         }
         if req.user:
@@ -591,16 +595,27 @@ def api_problem_detail(req):
 def api_submit(req):
     b = req.body
     pid = int(b.get('problem_id') or 0)
-    code = b.get('code') or ''
     need(pid, '缺少题目 ID')
-    need(code.strip(), '代码不能为空')
-    need(len(code) <= 256 * 1024, '代码过长（上限 256KB）')
     cid = int(b['contest_id']) if b.get('contest_id') else None
     aid = int(b['assignment_id']) if b.get('assignment_id') else None
     with db.get_conn() as conn:
         p = db.one(conn.execute('SELECT * FROM problems WHERE id=?', (pid,)))
         need(p, '题目不存在', 404)
         check_problem_access(conn, p, req.user)
+        template = p['code_template']
+        if template:
+            need('code' not in b, '此题需要通过填空编辑器提交')
+            need(b.get('template_version') == code_template.version(template),
+                 '题目代码模板已更新，请刷新题目后再提交', 409)
+            try:
+                code = code_template.assemble(template, b.get('answers'))
+            except code_template.TemplateError as exc:
+                raise ApiError(str(exc)) from None
+        else:
+            need('template_version' not in b, '题目已改为普通编程题，请刷新题目后再提交', 409)
+            code = b.get('code')
+        need(isinstance(code, str) and code.strip(), '代码不能为空')
+        need(len(code) <= code_template.MAX_CODE, '代码过长（上限 256KB）')
         if cid:
             c = db.one(conn.execute('SELECT * FROM contests WHERE id=?', (cid,)))
             need(c, '竞赛不存在', 404)
@@ -615,8 +630,10 @@ def api_submit(req):
             need(can_see_assignment(conn, a, req.user), '这份作业没有下发给你的班级', 403)
         cur = conn.execute(
             'INSERT INTO submissions(user_id,problem_id,contest_id,assignment_id,lang,code,status,created_at) '
-            "VALUES(?,?,?,?,?,?,'PD',?)",
-            (req.user['id'], pid, cid, aid, 'python3', code, db.now_str()))
+            "SELECT ?,?,?,?,'python3',?,'PD',? WHERE EXISTS "
+            '(SELECT 1 FROM problems WHERE id=? AND code_template=?)',
+            (req.user['id'], pid, cid, aid, code, db.now_str(), pid, template))
+        need(cur.rowcount == 1, '题目已更新，请刷新题目后再提交', 409)
         sid = cur.lastrowid
     enqueue(sid)
     return {'id': sid}
@@ -1435,6 +1452,10 @@ def _problem_payload(b):
     need(1 <= len(title) <= 80, '标题长度需为 1-80 字')
     diff = b.get('difficulty') or '入门'
     need(diff in db.DIFFICULTIES, '难度值不合法')
+    try:
+        template = code_template.validate(b.get('code_template', ''))
+    except code_template.TemplateError as exc:
+        raise ApiError(str(exc)) from None
     tags = [t for t in (b.get('tags') or []) if isinstance(t, str)][:8]
     samples = []
     for s in (b.get('samples') or [])[:10]:
@@ -1455,17 +1476,18 @@ def _problem_payload(b):
         'memory_limit': max(16, min(1024, int(b.get('memory_limit') or 256))),
         'visible': 1 if b.get('visible', True) else 0,
         'contest_only': 1 if b.get('contest_only') else 0,
+        'code_template': template,
     }, tcs
 
 
 def _insert_problem(conn, d, tcs, user_id):
     cur = conn.execute(
         'INSERT INTO problems(title,difficulty,tags,description,input_desc,output_desc,samples,hint,'
-        'source,time_limit,memory_limit,visible,contest_only,created_by,created_at) '
-        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'source,time_limit,memory_limit,visible,contest_only,code_template,created_by,created_at) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         (d['title'], d['difficulty'], d['tags'], d['description'], d['input_desc'],
          d['output_desc'], d['samples'], d['hint'], d['source'], d['time_limit'],
-         d['memory_limit'], d['visible'], d['contest_only'], user_id, db.now_str()))
+         d['memory_limit'], d['visible'], d['contest_only'], d['code_template'], user_id, db.now_str()))
     pid = cur.lastrowid
     conn.executemany('INSERT INTO testcases(problem_id,input,output,ordinal) VALUES(?,?,?,?)',
                      ((pid, t['input'], t['output'], i) for i, t in enumerate(tcs)))
@@ -1487,10 +1509,12 @@ def api_admin_problem_update(req):
         need(db.one(conn.execute('SELECT id FROM problems WHERE id=?', (pid,))), '题目不存在', 404)
         conn.execute(
             'UPDATE problems SET title=?,difficulty=?,tags=?,description=?,input_desc=?,output_desc=?,'
-            'samples=?,hint=?,source=?,time_limit=?,memory_limit=?,visible=?,contest_only=? WHERE id=?',
+            'samples=?,hint=?,source=?,time_limit=?,memory_limit=?,visible=?,contest_only=?,'
+            'code_template=COALESCE(?,code_template) WHERE id=?',
             (d['title'], d['difficulty'], d['tags'], d['description'], d['input_desc'],
              d['output_desc'], d['samples'], d['hint'], d['source'], d['time_limit'],
-             d['memory_limit'], d['visible'], d['contest_only'], pid))
+             d['memory_limit'], d['visible'], d['contest_only'],
+             d['code_template'] if 'code_template' in req.body else None, pid))
         if 'testcases' in req.body:
             conn.execute('DELETE FROM testcases WHERE problem_id=?', (pid,))
             for i, t in enumerate(tcs):
@@ -1962,6 +1986,66 @@ def api_admin_problems_import(req):
     return _markdown_import(req, file, suffix)
 
 
+# ---------- 作业与竞赛选题
+def _recent_ids(uses):
+    counts, latest = Counter(), {}
+    for item_id, used_at in uses:
+        counts[item_id] += 1
+        latest[item_id] = max(latest.get(item_id, ''), used_at)
+    return sorted(counts, key=lambda item_id: (counts[item_id], latest[item_id], item_id), reverse=True)[:8]
+
+
+@route('GET', r'/api/admin/activity-options', auth='admin')
+def api_admin_activity_options(req):
+    with db.get_conn() as conn:
+        problems = db.rows(conn.execute('SELECT id,title,difficulty,tags FROM problems ORDER BY id'))
+        for p in problems:
+            p['tags'] = jl(p['tags'], [])
+        classes = db.rows(conn.execute(
+            'SELECT c.id,c.name,c.description,COUNT(m.user_id) member_count FROM classes c '
+            'LEFT JOIN class_members m ON c.id=m.class_id GROUP BY c.id ORDER BY c.id'))
+        problem_uses = conn.execute("""
+            WITH recent_assignments AS (
+                SELECT id,COALESCE(NULLIF(updated_at,''),created_at) used_at
+                FROM assignments ORDER BY used_at DESC,id DESC LIMIT 20
+            ), recent_contests AS (
+                SELECT id,COALESCE(NULLIF(updated_at,''),created_at) used_at
+                FROM contests ORDER BY used_at DESC,id DESC LIMIT 20
+            )
+            SELECT p.id,a.used_at FROM recent_assignments a
+            JOIN assignment_problems ap ON ap.assignment_id=a.id JOIN problems p ON p.id=ap.problem_id
+            UNION ALL
+            SELECT p.id,c.used_at FROM recent_contests c
+            JOIN contest_problems cp ON cp.contest_id=c.id JOIN problems p ON p.id=cp.problem_id
+        """)
+        valid_classes = {c['id'] for c in classes}
+        class_uses = []
+        for a in conn.execute(
+                "SELECT class_ids,COALESCE(NULLIF(updated_at,''),created_at) used_at "
+                "FROM assignments ORDER BY used_at DESC,id DESC LIMIT 20"):
+            for cid in {int(x) for x in jl(a['class_ids'], []) if str(x).isdigit()} & valid_classes:
+                class_uses.append((cid, a['used_at']))
+        return {'problems': problems, 'classes': classes, 'recent_problems': _recent_ids(problem_uses),
+                'recent_classes': _recent_ids(class_uses)}
+
+
+def _ordered_problem_ids(conn, values, limit):
+    need(isinstance(values, list) and len(values) <= limit, '最多可选择 %d 道题' % limit)
+    need(all(type(value) is int or (isinstance(value, str) and re.fullmatch(r'[0-9]+', value))
+             for value in values), '题目编号无效')
+    try:
+        ids = [int(value) for value in values]
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError('题目编号无效') from None
+    need(len(set(ids)) == len(ids), '题目不能重复')
+    if ids:
+        need(all(0 < pid <= 2**63 - 1 for pid in ids), '题目编号无效')
+        marks = ','.join('?' for _ in ids)
+        count = conn.execute('SELECT COUNT(*) FROM problems WHERE id IN (%s)' % marks, ids).fetchone()[0]
+        need(count == len(ids), '选中的题目已被删除，请重新选择')
+    return ids
+
+
 # ---------- 竞赛
 def _contest_datetime(value, label):
     need(isinstance(value, str) and value.strip(), '请填写%s' % label)
@@ -2007,10 +2091,11 @@ def api_admin_contest_create(req):
 
 
 def _save_contest_problems(conn, cid, pids):
+    pids = _ordered_problem_ids(conn, pids, 26)
     conn.execute('DELETE FROM contest_problems WHERE contest_id=?', (cid,))
-    for i, pid in enumerate(pids[:26]):
+    for i, pid in enumerate(pids):
         conn.execute('INSERT INTO contest_problems(contest_id,problem_id,alias) VALUES(?,?,?)',
-                     (cid, int(pid), chr(ord('A') + i)))
+                     (cid, pid, chr(ord('A') + i)))
 
 
 @route('PUT', r'/api/admin/contests/(\d+)', auth='admin')
@@ -2019,9 +2104,9 @@ def api_admin_contest_update(req):
     d = _contest_payload(req.body)
     with db.get_conn() as conn:
         need(db.one(conn.execute('SELECT id FROM contests WHERE id=?', (cid,))), '竞赛不存在', 404)
-        conn.execute('UPDATE contests SET title=?,description=?,start_at=?,end_at=?,kind=?,password=?,visible=? '
+        conn.execute('UPDATE contests SET title=?,description=?,start_at=?,end_at=?,kind=?,password=?,visible=?,updated_at=? '
                      'WHERE id=?', (d['title'], d['description'], d['start_at'], d['end_at'],
-                                    d['kind'], d['password'], d['visible'], cid))
+                                    d['kind'], d['password'], d['visible'], db.now_str(), cid))
         if 'problem_ids' in req.body:
             _save_contest_problems(conn, cid, req.body.get('problem_ids') or [])
         return {'ok': True}
@@ -2088,10 +2173,11 @@ def api_admin_assignment_create(req):
 
 
 def _save_assignment_problems(conn, aid, pids):
+    pids = _ordered_problem_ids(conn, pids, 50)
+    scores = dict(conn.execute('SELECT problem_id,score FROM assignment_problems WHERE assignment_id=?', (aid,)))
     conn.execute('DELETE FROM assignment_problems WHERE assignment_id=?', (aid,))
-    for pid in pids[:50]:
-        conn.execute('INSERT INTO assignment_problems(assignment_id,problem_id,score) VALUES(?,?,100)',
-                     (aid, int(pid)))
+    conn.executemany('INSERT INTO assignment_problems(assignment_id,problem_id,score) VALUES(?,?,?)',
+                     ((aid, pid, scores.get(pid, 100)) for pid in pids))
 
 
 @route('PUT', r'/api/admin/assignments/(\d+)', auth='admin')
@@ -2101,9 +2187,9 @@ def api_admin_assignment_update(req):
     with db.get_conn() as conn:
         need(db.one(conn.execute('SELECT id FROM assignments WHERE id=?', (aid,))), '作业不存在', 404)
         conn.execute('UPDATE assignments SET title=?,description=?,start_at=?,end_at=?,reward=?,class_ids=?,'
-                     'visible=? WHERE id=?',
+                     'visible=?,updated_at=? WHERE id=?',
                      (d['title'], d['description'], d['start_at'], d['end_at'], d['reward'],
-                      d['class_ids'], d['visible'], aid))
+                      d['class_ids'], d['visible'], db.now_str(), aid))
         if 'problem_ids' in req.body:
             _save_assignment_problems(conn, aid, req.body.get('problem_ids') or [])
         return {'ok': True}

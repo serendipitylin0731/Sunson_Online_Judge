@@ -534,6 +534,7 @@
         <tbody>${d.items.map((p) => `<tr>
           <td class="mono small muted">${p.id}</td>
           <td class="cell-title">${A.esc(p.title)}
+            ${p.has_code_template ? '<span class="badge info">代码填空</span>' : ''}
             <div class="tag-list">${p.tags.map((t) => `<span class="tag">${A.esc(t)}</span>`).join('')}</div></td>
           <td>${A.diffBadge(p.difficulty)}</td>
           <td>${p.visible ? '<span class="badge ok">公开</span>' : '<span class="badge">隐藏</span>'}
@@ -558,7 +559,8 @@
     V.pf = {
       id: null, title: '', difficulty: '入门', tags: [], time_limit: 1000, memory_limit: 256,
       visible: true, contest_only: false, description: '', input_desc: '', output_desc: '',
-      hint: '', source: '', samples: [{ input: '', output: '' }], testcases: [{ input: '', output: '' }],
+      hint: '', source: '', templated: false, code_template: '',
+      samples: [{ input: '', output: '' }], testcases: [{ input: '', output: '' }],
     };
     V.openProblemForm();
   };
@@ -571,6 +573,7 @@
       visible: !!p.visible, contest_only: !!p.contest_only,
       description: p.description, input_desc: p.input_desc, output_desc: p.output_desc,
       hint: p.hint, source: p.source,
+      templated: Boolean(p.code_template), code_template: p.code_template || '',
       samples: (p.samples && p.samples.length) ? p.samples : [{ input: '', output: '' }],
       testcases: (p.testcases && p.testcases.length) ? p.testcases : [{ input: '', output: '' }],
     };
@@ -623,6 +626,24 @@
           onchange="V.pf.contest_only=this.checked"> 仅比赛可见</label>
       </div>
 
+      <div class="field">
+        <label class="label" for="pfMode">题型</label>
+        <select class="select" id="pfMode" onchange="V.pf.templated=this.value==='template';document.getElementById('pfTemplate').hidden=!V.pf.templated">
+          <option value="programming" ${f.templated ? '' : 'selected'}>普通编程</option>
+          <option value="template" ${f.templated ? 'selected' : ''}>代码填空 / 局部实现</option>
+        </select>
+      </div>
+      <div class="field" id="pfTemplate" ${f.templated ? '' : 'hidden'}>
+        <label class="label" for="pfCodeTemplate">Python 代码模板</label>
+        <div class="flex template-actions">
+          <button type="button" class="btn btn-sm" onclick="V.pfInsertCodeRegion('blank')">插入填空</button>
+          <button type="button" class="btn btn-sm" onclick="V.pfInsertCodeRegion('block')">标记自由编辑区</button>
+        </div>
+        <textarea class="textarea mono" id="pfCodeTemplate" rows="8" spellcheck="false"
+          placeholder="print({{填空}})" oninput="V.pf.code_template=this.value">${A.esc(f.code_template)}</textarea>
+        <div class="hint">填空只接受单行 Python 表达式。选中完整代码行可标记自由编辑区，选中的代码会作为学生看到的起始代码。</div>
+      </div>
+
       <div class="field"><label class="label">题目描述</label>
         <textarea class="textarea" rows="5" placeholder="支持 Markdown，用 $a$ 表示数学符号"
           oninput="V.pf.description=this.value">${A.esc(f.description)}</textarea></div>
@@ -672,6 +693,34 @@
   };
   V.pfAddSample = function () { V.pf.samples.push({ input: '', output: '' }); V.refreshPf(); };
   V.pfDelSample = function (i) { V.pf.samples.splice(i, 1); if (!V.pf.samples.length) V.pf.samples.push({ input: '', output: '' }); V.refreshPf(); };
+  V.pfInsertCodeRegion = function (kind) {
+    const input = document.getElementById('pfCodeTemplate');
+    const { value, selectionStart, selectionEnd } = input;
+    if (kind === 'blank') {
+      input.setRangeText('{{填空}}', selectionStart, selectionEnd, 'select');
+    } else {
+      const start = selectionStart > 0 ? value.lastIndexOf('\n', selectionStart - 1) + 1 : 0;
+      const lastIndex = selectionEnd > selectionStart && value[selectionEnd - 1] === '\n'
+        ? selectionEnd - 1 : selectionEnd;
+      const newline = value.indexOf('\n', lastIndex);
+      const end = newline < 0 ? value.length : newline;
+      const line = value.slice(start, end);
+      const indent = line.match(/^[ \t]*/)[0];
+      const selected = selectionEnd > selectionStart && line.trim();
+      const starter = selected ? line : indent + 'pass';
+      const header = indent + '# >>> 自由编辑\n';
+      const block = header + starter + '\n' + indent + '# <<< 自由编辑';
+      if (selected || !line.trim()) {
+        input.setRangeText(block, start, end, 'end');
+      } else {
+        input.setRangeText(block + '\n', start, start, 'end');
+      }
+      input.setSelectionRange(start + header.length, start + header.length + starter.length);
+    }
+    V.pf.code_template = input.value;
+    input.focus();
+  };
+
   V.pfAddCase = function () { V.pf.testcases.push({ input: '', output: '' }); V.refreshPf(); };
   V.pfDelCase = function (i) { V.pf.testcases.splice(i, 1); if (!V.pf.testcases.length) V.pf.testcases.push({ input: '', output: '' }); V.refreshPf(); };
 
@@ -708,9 +757,11 @@
     const f = V.pf;
     f.title = (document.getElementById('fTitle') || {}).value || f.title;
     if (!f.title.trim()) return A.toast('请填写题目标题', 'err');
+    if (f.templated && !f.code_template.trim()) return A.toast('请填写代码模板并标记可编辑区域', 'err');
     const cases = enteredCases(f.testcases).map(({ input, output }) => ({ input, output }));
     if (!cases.length) return A.toast('至少需要一个测试点', 'err');
-    const payload = { ...f, testcases: cases };
+    const { templated, ...problem } = f;
+    const payload = { ...problem, code_template: templated ? f.code_template : '', testcases: cases };
     try {
       if (f.id) await A.put('/api/admin/problems/' + f.id, payload);
       else await A.post('/api/admin/problems', payload);
@@ -1427,6 +1478,179 @@
     return String(s).replace(' ', 'T').slice(0, length);
   }
 
+  function activityPicker(id, title, placeholder, ordered = false) {
+    return `<div class="field activity-picker" id="${id}">
+      <label class="label" for="${id}-search">${title}</label>
+      <input class="input" id="${id}-search" type="search" placeholder="${placeholder}">
+      <div data-choices class="activity-choices"></div>
+      <div class="activity-selected">
+        ${ordered ? '' : '<button type="button" class="btn btn-sm" data-clear>全体学生</button>'}
+        <div class="small muted" data-summary aria-live="polite"></div>
+        <div data-picked></div>
+      </div>
+    </div>`;
+  }
+
+  function mountActivityPicker(id, items, recent, selected, { ordered = false, contest = false, limit }) {
+    const root = document.getElementById(id);
+    const search = root.querySelector('input[type="search"]');
+    const choices = root.querySelector('[data-choices]');
+    const picked = root.querySelector('[data-picked]');
+    const summary = root.querySelector('[data-summary]');
+    const clear = root.querySelector('[data-clear]');
+    const itemsById = new Map(items.map((item) => [item.id, item]));
+    const recentIds = new Set(recent);
+    let dragged = null, dropMark = null;
+
+    function name(item) {
+      return ordered ? `P${item.id} · ${A.esc(item.title)}` : A.esc(item.name);
+    }
+
+    function choice(item) {
+      const checked = selected.includes(item.id) ? 'checked' : '';
+      return `<label class="activity-choice check">
+        <input type="checkbox" data-choice-id="${item.id}" ${checked}>
+        <span>${name(item)}</span>
+        <small class="muted">${ordered ? A.esc(item.difficulty) : item.member_count + ' 人'}</small>
+      </label>`;
+    }
+
+    function renderChoices() {
+      const query = search.value.trim().toLowerCase();
+      const terms = query.split(/\s+/).filter(Boolean);
+      const exactId = ordered && query.match(/^p?([0-9]+)$/);
+      const visible = items.filter((item) => {
+        if (exactId) return item.id === Number(exactId[1]);
+        const text = [item.id, ordered ? 'P' + item.id : '', item.title, item.name, item.difficulty,
+          item.description, ...(item.tags || [])].join(' ').toLowerCase();
+        return terms.every((term) => text.includes(term));
+      });
+      const shortcuts = terms.length ? [] : recent.map((itemId) => itemsById.get(itemId)).filter(Boolean);
+      const results = shortcuts.length ? visible.filter((item) => !recentIds.has(item.id)) : visible;
+      choices.innerHTML = `${shortcuts.length ? `<div class="activity-group">最近常用</div>${shortcuts.map(choice).join('')}` : ''}
+        ${shortcuts.length && results.length ? '<div class="activity-group">全部</div>' : ''}
+        ${results.slice(0, 100).map(choice).join('')}
+        ${results.length > 100 ? '<div class="hint activity-group">搜索可缩小结果范围</div>' : ''}
+        ${!visible.length ? '<div class="hint activity-group">没有找到匹配项</div>' : ''}`;
+    }
+
+    function renderPicked() {
+      summary.textContent = ordered
+        ? `已选 ${selected.length} 道题${selected.length > 1 ? '，拖动或使用箭头排序' : ''}`
+        : selected.length ? `已选 ${selected.length} 个班级` : '当前下发给全体学生';
+      if (clear) clear.classList.toggle('btn-primary', !selected.length);
+      picked.innerHTML = selected.map((itemId, index) => {
+        const item = itemsById.get(itemId);
+        return `<div class="activity-picked" data-picked-id="${itemId}">
+          ${ordered ? `<span class="activity-handle" data-handle draggable="true" title="拖动排序" aria-hidden="true">⠿</span>
+            <span class="activity-order">${contest ? String.fromCharCode(65 + index) : index + 1}</span>` : ''}
+          <span class="activity-picked-name">${item ? name(item) : `已删除（${itemId}）`}</span>
+          ${ordered ? `<button type="button" class="btn btn-sm" data-move="-1" aria-label="上移" ${index === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" class="btn btn-sm" data-move="1" aria-label="下移" ${index === selected.length - 1 ? 'disabled' : ''}>↓</button>` : ''}
+          <button type="button" class="btn btn-sm btn-ghost" data-remove aria-label="移除">×</button>
+        </div>`;
+      }).join('');
+    }
+
+    function move(from, to) {
+      selected.splice(to, 0, selected.splice(from, 1)[0]);
+      renderPicked();
+    }
+
+    search.addEventListener('input', renderChoices);
+    choices.addEventListener('change', (event) => {
+      const input = event.target;
+      const itemId = Number(input.dataset.choiceId);
+      if (!itemsById.has(itemId)) return;
+      const index = selected.indexOf(itemId);
+      if (input.checked && index < 0) {
+        if (selected.length >= limit) {
+          input.checked = false;
+          return A.toast(`最多可选择 ${limit} ${ordered ? '道题' : '个班级'}`, 'err');
+        }
+        selected.push(itemId);
+      } else if (!input.checked && index >= 0) {
+        selected.splice(index, 1);
+      }
+      renderPicked();
+    });
+    picked.addEventListener('click', (event) => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      const itemId = Number(button.closest('[data-picked-id]').dataset.pickedId);
+      const index = selected.indexOf(itemId);
+      if (button.hasAttribute('data-remove')) {
+        selected.splice(index, 1);
+        const input = choices.querySelector(`[data-choice-id="${itemId}"]`);
+        if (input) input.checked = false;
+        renderPicked();
+        (input || search).focus();
+      } else {
+        const to = index + Number(button.dataset.move);
+        move(index, to);
+        const row = picked.querySelector(`[data-picked-id="${itemId}"]`);
+        (row.querySelector(`[data-move="${button.dataset.move}"]:enabled`) || row.querySelector('button:enabled')).focus();
+      }
+    });
+    if (clear) clear.addEventListener('click', () => {
+      selected.length = 0;
+      renderChoices();
+      renderPicked();
+    });
+
+    if (ordered) {
+      function clearDropMark() {
+        if (dropMark) dropMark.classList.remove('drop-before', 'drop-after');
+        dropMark = null;
+      }
+      function target(event) {
+        if (dragged === null) return null;
+        const row = event.target.closest('[data-picked-id]');
+        return row && Number(row.dataset.pickedId) !== dragged ? row : null;
+      }
+      function afterMidpoint(row, event) {
+        const rect = row.getBoundingClientRect();
+        return event.clientY > rect.top + rect.height / 2;
+      }
+      picked.addEventListener('dragstart', (event) => {
+        const handle = event.target.closest('[data-handle]');
+        if (!handle) return;
+        dragged = Number(handle.closest('[data-picked-id]').dataset.pickedId);
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', String(dragged));
+      });
+      picked.addEventListener('dragover', (event) => {
+        const row = target(event);
+        clearDropMark();
+        if (!row) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        dropMark = row;
+        row.classList.add(afterMidpoint(row, event) ? 'drop-after' : 'drop-before');
+      });
+      picked.addEventListener('drop', (event) => {
+        const row = target(event);
+        if (!row) return;
+        event.preventDefault();
+        const from = selected.indexOf(dragged);
+        const onto = selected.indexOf(Number(row.dataset.pickedId));
+        const to = onto + Number(afterMidpoint(row, event)) - Number(from < onto);
+        dragged = null;
+        clearDropMark();
+        move(from, to);
+      });
+      picked.addEventListener('dragend', () => {
+        dragged = null;
+        clearDropMark();
+      });
+      picked.addEventListener('dragleave', (event) => {
+        if (!picked.contains(event.relatedTarget)) clearDropMark();
+      });
+    }
+    renderChoices();
+    renderPicked();
+  }
+
   V.adminNewContest = function () {
     const now = new Date();
     const fmt = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -1444,15 +1668,11 @@
   };
 
   V.openContestForm = async function () {
-    const all = await A.get('/api/problems?page_size=500');
     const f = V.cf;
-    const options = all.items.map((p) => `
-      <label class="check" style="display:flex;padding:5px 0;border-bottom:1px dashed #f1f3f8">
-        <input type="checkbox" ${f.problem_ids.includes(p.id) ? 'checked' : ''}
-          onchange="V.cfToggle(${p.id},this.checked)">
-        <span style="flex:1">P${p.id} · ${A.esc(p.title)}</span>
-        <span class="small muted">${A.esc(p.difficulty)}</span>
-      </label>`).join('');
+    let options;
+    try { options = await A.get('/api/admin/activity-options'); }
+    catch (e) { return A.toast(e.message, 'err'); }
+    if (V.cf !== f) return;
     A.modal({
       title: f.id ? '编辑竞赛' : '创建竞赛',
       size: 'lg',
@@ -1481,24 +1701,12 @@
         </div>
         <div class="field"><label class="label">比赛说明</label>
           <textarea class="textarea" rows="3" oninput="V.cf.description=this.value">${A.esc(f.description)}</textarea></div>
-        <div class="field"><label class="label">选择题目（按顺序自动编号 A、B、C…）</label>
-          <div style="max-height:210px;overflow:auto;border:1px solid #e9ecf3;border-radius:10px;padding:4px 12px">
-            ${options || '<div class="muted small" style="padding:10px">题库为空</div>'}
-          </div>
-          <div class="hint" id="selCount">已选 ${f.problem_ids.length} 题</div>
-        </div>`,
+        ${activityPicker('contest-problems', '选择题目', '搜索题号、标题或标签', true)}`,
       footer: `<button class="btn" onclick="App.closeModal()">取消</button>
         <button class="btn btn-primary" onclick="V.saveContest()">保存</button>`,
     });
-  };
-
-  V.cfToggle = function (pid, on) {
-    const arr = V.cf.problem_ids;
-    const i = arr.indexOf(pid);
-    if (on && i < 0) arr.push(pid);
-    if (!on && i >= 0) arr.splice(i, 1);
-    const el = document.getElementById('selCount');
-    if (el) el.textContent = '已选 ' + arr.length + ' 题';
+    mountActivityPicker('contest-problems', options.problems, options.recent_problems, f.problem_ids,
+      { ordered: true, contest: true, limit: 26 });
   };
 
   V.saveContest = async function () {
@@ -1572,11 +1780,11 @@
   };
 
   V.openAssignmentForm = async function () {
-    const [all, classes] = await Promise.all([
-      A.get('/api/problems?page_size=500'),
-      A.get('/api/classes'),
-    ]);
     const f = V.af;
+    let options;
+    try { options = await A.get('/api/admin/activity-options'); }
+    catch (e) { return A.toast(e.message, 'err'); }
+    if (V.af !== f) return;
     A.modal({
       title: f.id ? '编辑作业' : '布置作业',
       size: 'lg',
@@ -1593,63 +1801,16 @@
           <div class="field"><label class="label">截止时间 <span class="req">*</span></label>
             <input class="input" type="datetime-local" value="${f.end_at}" onchange="V.af.end_at=this.value"></div>
         </div>
-        <div class="field"><label class="label">下发给</label>
-          ${classes.length ? `
-          <div class="flex" style="gap:6px;flex-wrap:wrap">
-            <span class="chip ${f.class_ids.length ? '' : 'on'}" id="afAllChip" onclick="V.afAllClasses()">全体学生</span>
-            ${classes.map((c) => `<span class="chip ${f.class_ids.includes(c.id) ? 'on' : ''}"
-              data-cid="${c.id}" onclick="V.afToggleClass(${c.id})">${A.esc(c.name)}（${c.member_count}）</span>`).join('')}
-          </div>
-          <div class="hint" id="afClassHint">${f.class_ids.length ? '只有勾选班级的学生能看到并提交这份作业' : '当前下发给全体学生'}</div>`
-          : `<div class="hint">还没有班级。<a href="javascript:void(0)" onclick="App.closeModal();V.adminTab='classes';V.admin()">先去建班级 →</a>
-             不建班级也可以布置给全体学生。</div>`}
-        </div>
+        ${activityPicker('assignment-classes', '下发班级', '搜索班级名称')}
         <div class="field"><label class="label">作业说明</label>
           <textarea class="textarea" rows="3" oninput="V.af.description=this.value">${A.esc(f.description)}</textarea></div>
-        <div class="field"><label class="label">选择题目</label>
-          <div style="max-height:210px;overflow:auto;border:1px solid #e9ecf3;border-radius:10px;padding:4px 12px">
-            ${all.items.map((p) => `<label class="check" style="display:flex;padding:5px 0;border-bottom:1px dashed #f1f3f8">
-              <input type="checkbox" ${f.problem_ids.includes(p.id) ? 'checked' : ''}
-                onchange="V.afToggle(${p.id},this.checked)">
-              <span style="flex:1">P${p.id} · ${A.esc(p.title)}</span>
-              <span class="small muted">${A.esc(p.difficulty)}</span></label>`).join('') || '<div class="muted small" style="padding:10px">题库为空</div>'}
-          </div>
-          <div class="hint" id="aSelCount">已选 ${f.problem_ids.length} 题</div>
-        </div>`,
+        ${activityPicker('assignment-problems', '选择题目', '搜索题号、标题或标签', true)}`,
       footer: `<button class="btn" onclick="App.closeModal()">取消</button>
         <button class="btn btn-primary" onclick="V.saveAssignment()">保存</button>`,
     });
-  };
-
-  V.afToggleClass = function (cid) {
-    const arr = V.af.class_ids;
-    const i = arr.indexOf(cid);
-    if (i >= 0) arr.splice(i, 1); else arr.push(cid);
-    document.querySelectorAll('[data-cid]').forEach((el) => {
-      el.classList.toggle('on', arr.includes(+el.dataset.cid));
-    });
-    const allChip = document.getElementById('afAllChip');
-    if (allChip) allChip.classList.toggle('on', !arr.length);
-    const hint = document.getElementById('afClassHint');
-    if (hint) hint.textContent = arr.length ? '只有勾选班级的学生能看到并提交这份作业' : '当前下发给全体学生';
-  };
-
-  V.afAllClasses = function () {
-    V.af.class_ids = [];
-    document.querySelectorAll('[data-cid]').forEach((el) => el.classList.remove('on'));
-    const allChip = document.getElementById('afAllChip');
-    if (allChip) allChip.classList.add('on');
-    const hint = document.getElementById('afClassHint');
-    if (hint) hint.textContent = '当前下发给全体学生';
-  };
-
-  V.afToggle = function (pid, on) {
-    const arr = V.af.problem_ids;
-    const i = arr.indexOf(pid);
-    if (on && i < 0) arr.push(pid);
-    if (!on && i >= 0) arr.splice(i, 1);
-    const el = document.getElementById('aSelCount');
-    if (el) el.textContent = '已选 ' + arr.length + ' 题';
+    mountActivityPicker('assignment-classes', options.classes, options.recent_classes, f.class_ids, { limit: 50 });
+    mountActivityPicker('assignment-problems', options.problems, options.recent_problems, f.problem_ids,
+      { ordered: true, limit: 50 });
   };
 
   V.saveAssignment = async function () {

@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS problems (
     memory_limit INTEGER NOT NULL DEFAULT 256,
     visible INTEGER NOT NULL DEFAULT 1,
     contest_only INTEGER NOT NULL DEFAULT 0,
+    code_template TEXT NOT NULL DEFAULT '',
     created_by INTEGER,
     created_at TEXT NOT NULL
 );
@@ -184,7 +185,8 @@ CREATE TABLE IF NOT EXISTS contests (
     kind TEXT NOT NULL DEFAULT 'acm',
     password TEXT DEFAULT '',
     visible INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS contest_problems (
@@ -212,7 +214,8 @@ CREATE TABLE IF NOT EXISTS assignments (
     reward INTEGER NOT NULL DEFAULT 15,
     visible INTEGER NOT NULL DEFAULT 1,
     class_ids TEXT NOT NULL DEFAULT '[]',
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS classes (
@@ -365,6 +368,9 @@ DEFAULT_SETTINGS = {
 # 老库升级：后来新增的列在这里补齐（CREATE TABLE IF NOT EXISTS 不会改已有表）
 MIGRATIONS = [
     ('assignments', 'class_ids', "ALTER TABLE assignments ADD COLUMN class_ids TEXT NOT NULL DEFAULT '[]'"),
+    ('problems', 'code_template', "ALTER TABLE problems ADD COLUMN code_template TEXT NOT NULL DEFAULT ''"),
+    ('assignments', 'updated_at', "ALTER TABLE assignments ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
+    ('contests', 'updated_at', "ALTER TABLE contests ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
 ]
 
 DEMO_IOI_TITLE = '周末提高赛：筛法与递推'

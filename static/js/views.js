@@ -265,6 +265,7 @@
                 <td class="muted mono small">P${p.id}</td>
                 <td>
                   <span class="cell-title">${A.esc(p.title)}</span>
+                  ${p.has_code_template ? '<span class="badge info" style="margin-left:6px">代码填空</span>' : ''}
                   ${p.contest_only ? '<span class="badge" style="margin-left:6px">比赛题</span>' : ''}
                   ${!p.visible ? '<span class="badge warn" style="margin-left:6px">隐藏</span>' : ''}
                 </td>
@@ -314,6 +315,7 @@
             </h2>
             <div class="flex" style="gap:10px;margin-top:7px;flex-wrap:wrap">
               ${A.diffBadge(p.difficulty)}
+              ${p.editor ? '<span class="badge info">代码填空 / 局部实现</span>' : ''}
               <span class="small muted">时间 ${p.time_limit}ms · 内存 ${p.memory_limit}MB</span>
               ${p.source ? `<span class="small muted">来源：${A.esc(p.source)}</span>` : ''}
             </div>
@@ -407,6 +409,10 @@
           <div style="margin-top:14px"><a class="btn btn-primary" href="#/login?next=${encodeURIComponent(location.hash)}">去登录</a></div></div>`;
         return;
       }
+      if (p.editor) {
+        renderTemplateEditor(box, p);
+        return;
+      }
       const draft = localStorage.getItem('oj_draft_' + p.id) || '';
       box.innerHTML = `
         <div class="editor">
@@ -480,6 +486,98 @@
     return ta;
   };
 
+  function templateDraftKey(p) {
+    return `oj_regions_${A.user.id}_${p.id}`;
+  }
+
+  function renderTemplateEditor(box, p) {
+    const key = templateDraftKey(p);
+    let draft;
+    try { draft = JSON.parse(localStorage.getItem(key)); }
+    catch { draft = null; }
+    const saved = draft?.version === p.editor.version && Array.isArray(draft.answers) ? draft.answers : [];
+    const regions = p.editor.parts.filter((part) => part.kind !== 'locked');
+    const html = [];
+    let line = '', index = 0;
+    function flushLine() {
+      html.push(`<div class="template-code-line">${line || '&#160;'}</div>`);
+      line = '';
+    }
+    for (const part of p.editor.parts) {
+      if (part.kind === 'locked') {
+        part.text.split('\n').forEach((text, i) => {
+          if (i) flushLine();
+          line += A.esc(text);
+        });
+        continue;
+      }
+      const i = index++;
+      const text = A.esc(typeof saved[i] === 'string' ? saved[i] : part.text || '');
+      if (part.kind === 'blank') {
+        line += `<input class="input template-blank" data-region type="text" spellcheck="false"
+          aria-label="第 ${i + 1} 处填空" placeholder="填空 ${i + 1}" value="${text}">`;
+      } else {
+        if (line) flushLine();
+        const indent = Math.min(part.indent.replace(/\t/g, '    ').length, 12);
+        html.push(`<div class="template-block" style="--template-indent:${indent}ch">
+          <label class="small muted" for="region-${i}">自由编辑区 ${i + 1}</label>
+          <textarea class="textarea mono" id="region-${i}" data-region rows="5" spellcheck="false">
+${text}</textarea>
+        </div>`);
+      }
+    }
+    if (line) flushLine();
+    box.innerHTML = `
+      <div class="editor">
+        <div class="editor-bar">
+          <span class="lang">Python 3</span><span>main.py</span>
+          <div class="right">
+            <button type="button" class="btn btn-sm btn-ghost" id="resetTemplate">恢复起始代码</button>
+          </div>
+        </div>
+        <div class="template-code">${html.join('')}</div>
+      </div>
+      <div class="hint">只填写可编辑区域。自由编辑区的基础缩进由系统补齐。</div>
+      <div class="flex" style="margin-top:14px">
+        <span class="small muted">时间限制 ${p.time_limit}ms · ${p.testcase_count} 个测试点</span>
+        <div class="right flex">
+          <button class="btn" onclick="V.switchTab('desc')">返回题目</button>
+          <button class="btn btn-primary" id="submitBtn" onclick="V.doSubmit()">提交评测</button>
+        </div>
+      </div>`;
+    function save() {
+      const answers = Array.from(box.querySelectorAll('[data-region]'), (field) => field.value);
+      try { localStorage.setItem(key, JSON.stringify({ version: p.editor.version, answers })); }
+      catch { /* 不影响当前提交 */ }
+    }
+    box.querySelector('#resetTemplate').addEventListener('click', () => {
+      for (const [i, field] of Array.from(box.querySelectorAll('[data-region]')).entries()) {
+        field.value = regions[i].text || '';
+      }
+      save();
+      box.querySelector('[data-region]').focus();
+    });
+    for (const field of box.querySelectorAll('[data-region]')) {
+      field.addEventListener('input', save);
+      field.addEventListener('keydown', (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+          event.preventDefault();
+          V.doSubmit();
+        } else if (field.tagName === 'TEXTAREA' && event.key === 'Tab' && !event.shiftKey) {
+          event.preventDefault();
+          field.setRangeText('    ', field.selectionStart, field.selectionEnd, 'end');
+          save();
+        } else if (field.tagName === 'TEXTAREA' && event.key === 'Enter' && !event.isComposing) {
+          const text = field.value.slice(0, field.selectionStart).split('\n').pop();
+          const indent = text.match(/^[ \t]*/)[0] + (text.trimEnd().endsWith(':') ? '    ' : '');
+          event.preventDefault();
+          field.setRangeText('\n' + indent, field.selectionStart, field.selectionEnd, 'end');
+          save();
+        }
+      });
+    }
+  }
+
   V.insertTemplate = function () {
     const ta = document.querySelector('.editor-area');
     if (!ta) return;
@@ -497,20 +595,29 @@
   };
 
   V.doSubmit = async function () {
-    const ta = document.querySelector('.editor-area');
     const p = V._problem;
-    if (!ta || !p) return;
-    const code = ta.value;
-    if (!code.trim()) return A.toast('代码不能为空', 'err');
+    if (!p) return;
     const btn = document.getElementById('submitBtn');
-    if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
+    if (!btn || btn.disabled) return;
+    const body = { problem_id: p.id };
+    const draftKey = p.editor ? templateDraftKey(p) : 'oj_draft_' + p.id;
+    if (p.editor) {
+      body.template_version = p.editor.version;
+      body.answers = Array.from(document.querySelectorAll('#pTab [data-region]'), (field) => field.value);
+      if (body.answers.some((answer) => !answer.trim())) return A.toast('请填写全部可编辑区域', 'err');
+    } else {
+      body.code = document.querySelector('#pTab .editor-area')?.value || '';
+      if (!body.code.trim()) return A.toast('代码不能为空', 'err');
+    }
+    btn.disabled = true;
+    btn.textContent = '提交中…';
     try {
-      const body = { problem_id: p.id, code };
       if (A.query.contest) body.contest_id = +A.query.contest;
       if (A.query.assignment) body.assignment_id = +A.query.assignment;
       const r = await A.post('/api/submissions', body);
       A.toast('已提交，正在评测…');
-      localStorage.removeItem('oj_draft_' + p.id);
+      try { localStorage.removeItem(draftKey); }
+      catch { /* 已完成提交 */ }
       A.go('#/submission/' + r.id);
     } catch (e) {
       A.toast(e.message, 'err');
