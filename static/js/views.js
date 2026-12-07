@@ -332,7 +332,6 @@
             <span class="lang">Python 3</span>
             <span>main.py</span>
             <div class="right">
-              <button class="btn btn-sm btn-ghost" onclick="V.insertTemplate()">插入模板</button>
               <button class="btn btn-sm btn-ghost" onclick="V.clearCode()">清空</button>
               <span class="small">Ctrl + Enter 提交</span>
             </div>
@@ -525,14 +524,6 @@ ${text}</textarea></div>
     }
   }
 
-  V.insertTemplate = function () {
-    const ta = document.querySelector('.editor-area');
-    if (!ta) return;
-    const tpl = `import sys\n\ndef solve():\n    data = sys.stdin.read().split()\n    if not data:\n        return\n    # TODO: 在这里写你的逻辑\n    print(data[0])\n\nif __name__ == "__main__":\n    solve()\n`;
-    ta.value = tpl;
-    ta.dispatchEvent(new Event('input'));
-    ta.focus();
-  };
   V.clearCode = function () {
     const ta = document.querySelector('.editor-area');
     if (!ta) return;
