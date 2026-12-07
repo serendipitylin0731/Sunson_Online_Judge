@@ -288,6 +288,7 @@
     }
     const box = document.getElementById(t === 'submit' ? 'problemEditor' : 'pTab');
     if (!box) return;
+    box.scrollTop = 0;
     if (t === 'posts') {
       if (p.discussion_unlocked) V.problemPosts(box, p);
       else box.innerHTML = emptyBox('本题满分后解锁题解和讨论');

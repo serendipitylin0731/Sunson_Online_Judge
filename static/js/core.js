@@ -6,6 +6,8 @@
 
   const App = {};
   const V = {};
+  const PROBLEM_PATH = /^\/problem\/(\d+)$/;
+  let savedSidebarCollapsed = false;
   window.App = App;
   window.V = V;
 
@@ -428,7 +430,10 @@
       (open ? document.querySelector('#nav a') : document.getElementById('menuToggle'))?.focus();
     } else {
       const collapsed = document.body.classList.toggle('sidebar-collapsed');
-      try { localStorage.setItem('oj_sidebar_collapsed', Number(collapsed)); } catch { /* 可继续操作 */ }
+      if (!PROBLEM_PATH.test(parseHash().path)) {
+        savedSidebarCollapsed = collapsed;
+        try { localStorage.setItem('oj_sidebar_collapsed', Number(collapsed)); } catch { /* 可继续操作 */ }
+      }
       App.toggleNav(false);
     }
   };
@@ -444,7 +449,7 @@
   const ROUTES = [
     [/^\/?$/, () => V.home()],
     [/^\/problems$/, () => V.problems()],
-    [/^\/problem\/(\d+)$/, (m) => V.problem(+m[1])],
+    [PROBLEM_PATH, (m) => V.problem(+m[1])],
     [/^\/discuss$/, () => V.discuss()],
     [/^\/discuss\/(\d+)$/, (m) => V.postDetail(+m[1])],
     [/^\/submissions$/, () => V.submissions()],
@@ -487,12 +492,17 @@
 
   async function renderRoute() {
     const { path, query } = parseHash();
+    const isProblem = PROBLEM_PATH.test(path);
+    if (path !== App.route) {
+      document.body.classList.toggle('sidebar-collapsed', isProblem || savedSidebarCollapsed);
+    }
     App.query = query;
     App.route = path;
     const view = document.getElementById('view');
     const token = ++renderToken;
 
     document.body.classList.toggle('auth-mode', path === '/login' || path === '/register');
+    document.body.classList.toggle('problem-mode', isProblem && Boolean(App.user));
     App.toggleNav(false);
     window.scrollTo({ top: 0 });
     if (path !== '/' && path !== '/login' && path !== '/register' && !App.user) {
@@ -540,8 +550,9 @@
 
   // ---------------------------------------------------------- 启动
   App.boot = async function () {
-    try { document.body.classList.toggle('sidebar-collapsed', localStorage.getItem('oj_sidebar_collapsed') === '1'); }
+    try { savedSidebarCollapsed = localStorage.getItem('oj_sidebar_collapsed') === '1'; }
     catch { /* 使用默认布局 */ }
+    document.body.classList.toggle('sidebar-collapsed', PROBLEM_PATH.test(parseHash().path) || savedSidebarCollapsed);
     try {
       await App.refreshMeta();
     } catch (e) {
