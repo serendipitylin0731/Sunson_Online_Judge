@@ -330,7 +330,7 @@
             <div style="text-align:center"><div style="font-size:20px;font-weight:700">${st.solved}</div><div class="small muted">通过题目</div></div>
             <div style="text-align:center"><div style="font-size:20px;font-weight:700">${st.submissions}</div><div class="small muted">提交次数</div></div>
             <div style="text-align:center"><div style="font-size:20px;font-weight:700;color:#b45309">${u.points}</div><div class="small muted">积分</div></div>
-            <div style="text-align:center"><div style="font-size:20px;font-weight:700">#${st.rank}</div><div class="small muted">排名</div></div>
+            ${st.rank === null ? '' : `<div style="text-align:center"><div style="font-size:20px;font-weight:700">#${st.rank}</div><div class="small muted">排名</div></div>`}
           </div>
         </div>
       </div>

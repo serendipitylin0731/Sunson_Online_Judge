@@ -526,8 +526,9 @@ def api_me(req):
                 (u['id'],)))['c'],
             'submissions': db.one(conn.execute(
                 'SELECT COUNT(*) c FROM submissions WHERE user_id=?', (u['id'],)))['c'],
-            'rank': db.one(conn.execute(
-                'SELECT COUNT(*)+1 c FROM users WHERE points > ? AND status="active"', (u['points'],)))['c'],
+            'rank': None if u['role'] == 'admin' else conn.execute(
+                "SELECT COUNT(*)+1 FROM users WHERE status='active' AND role<>'admin' "
+                "AND (points>? OR (points=? AND id<?))", (u['points'], u['points'], u['id'])).fetchone()[0],
             'redemptions': db.one(conn.execute(
                 'SELECT COUNT(*) c FROM redemptions WHERE user_id=?', (u['id'],)))['c'],
         }
