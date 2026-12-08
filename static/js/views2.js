@@ -1065,16 +1065,20 @@
       <div class="card">
         <div class="card-head user-list-head"><h3>全部用户（${list.length}）</h3>
           <div class="filter-bar">
-            <select class="select filter-select" aria-label="班级筛选"
-              title="${A.esc(selectedClass?.name || '全部班级')}" onchange="V.adClassFilter(this.value)">
-              <option value="">全部班级</option>
-              ${classes.map((c) => `<option value="${c.id}" ${String(c.id) === String(cid) ? 'selected' : ''}>${A.esc(c.name)}（${c.member_count}）</option>`).join('')}
-            </select>
-            <input class="input filter-search" id="uSearch" placeholder="搜索姓名 / 昵称 / UID"
-              aria-label="搜索用户" value="${A.esc(kw)}"
-              onkeydown="if(event.key==='Enter')V.adSearchUser(this.value)">
-            <a class="btn btn-sm" href="/api/admin/export/grades?scope=overall">导出总成绩</a>
-            <button class="btn btn-sm" onclick="V.importUsers()">批量导入学生</button>
+            <div class="user-list-filters">
+              <select class="select filter-select" aria-label="班级筛选"
+                title="${A.esc(selectedClass?.name || '全部班级')}" onchange="V.adClassFilter(this.value)">
+                <option value="">全部班级</option>
+                ${classes.map((c) => `<option value="${c.id}" ${String(c.id) === String(cid) ? 'selected' : ''}>${A.esc(c.name)}（${c.member_count}）</option>`).join('')}
+              </select>
+              <input class="input filter-search" id="uSearch" placeholder="搜索姓名 / 昵称 / UID"
+                aria-label="搜索用户" value="${A.esc(kw)}"
+                onkeydown="if(event.key==='Enter')V.adSearchUser(this.value)">
+            </div>
+            <div class="user-list-controls">
+              <a class="btn btn-sm" href="/api/admin/export/grades?scope=overall">导出总成绩</a>
+              <button class="btn btn-sm" onclick="V.importUsers()">批量导入学生</button>
+            </div>
           </div></div>
 
         <div class="bulkbar" id="bulkBar" style="display:${nSel ? 'flex' : 'none'}">

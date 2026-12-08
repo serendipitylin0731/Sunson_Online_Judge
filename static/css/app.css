@@ -366,7 +366,12 @@ p { margin: 0 0 10px; }
 .filter-select { width: auto; min-width: min(150px, 100%); }
 .filter-search { flex: 1 1 190px; min-width: 0; max-width: 320px; }
 .user-list-head { flex-wrap: wrap; }
-.user-list-head .filter-bar { margin-left: auto; justify-content: flex-end; }
+.user-list-head h3 { white-space: nowrap; }
+.user-list-head .filter-bar { flex: 1 1 390px; justify-content: flex-end; gap: 8px; }
+.user-list-filters, .user-list-controls { display: flex; align-items: center; gap: 8px; }
+.user-list-filters { flex: 1 1 194px; min-width: min(194px, 100%); max-width: 490px; }
+.user-list-filters .filter-select { flex: 1 1 150px; min-width: 0; max-width: 170px; }
+.user-list-controls { flex: 0 0 auto; }
 .user-actions { display: grid; gap: 8px; }
 .user-actions .btn { justify-content: flex-start; }
 
@@ -972,7 +977,7 @@ input[type=checkbox] { accent-color: var(--primary); width: 15px; height: 15px; 
   .grid-4, .points-summary { grid-template-columns: minmax(0, 1fr); }
   .pts-chip small { display: none; }
   .page-head .right { width: 100%; }
-  .user-list-head .filter-bar { width: 100%; margin-left: 0; justify-content: flex-start; }
+  .user-list-head .filter-bar { flex-basis: 100%; justify-content: flex-start; }
   .admin-overview-stats .stat { gap: 8px; padding: 10px; }
   .crumb { font-size: 12.5px; }
   table.tbl th, table.tbl td { padding: 9px 11px; }
