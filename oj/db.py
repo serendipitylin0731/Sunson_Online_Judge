@@ -625,21 +625,23 @@ def award_points_once(conn, user_id, ref_type, ref_id, delta, reason):
         (user_id, ref_type, ref_id)))
     if exist:
         return False
-    award_points(conn, user_id, delta, reason, ref_type, ref_id)
-    return True
+    return award_points(conn, user_id, delta, reason, ref_type, ref_id)
 
 
 def award_points(conn, user_id, delta, reason, ref_type='', ref_id=0):
     if not delta:
-        return
-    cur = conn.execute('UPDATE users SET points = MAX(0, points + ?) WHERE id=?', (delta, user_id))
+        return False
+    # 兑换退款只结清原交易，学生后来被提升为管理员也要退回原扣款。
+    cur = conn.execute("UPDATE users SET points = MAX(0, points + ?) WHERE id=? AND (role='user' OR ?='refund')",
+                       (delta, user_id, ref_type))
     if cur.rowcount == 0:
-        return
+        return False
     bal = one(conn.execute('SELECT points FROM users WHERE id=?', (user_id,)))['points']
     conn.execute(
         'INSERT INTO points_log(user_id, delta, balance, reason, ref_type, ref_id, created_at) '
         'VALUES(?,?,?,?,?,?,?)',
         (user_id, delta, bal, reason, ref_type, ref_id, now_str()))
+    return True
 
 
 # ---------------------------------------------------------------- 种子数据

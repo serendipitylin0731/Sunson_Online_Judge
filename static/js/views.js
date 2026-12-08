@@ -747,7 +747,7 @@ ${text}</textarea></div>
     const kinds = { acm: 'ACM 赛制', ioi: 'IOI 赛制' };
     view().innerHTML = `
       <div class="page-head">
-        <div><h1>竞赛</h1><p>限时比赛，赛后自动生成排名。比赛中提交不计入题目首杀积分。</p></div>
+        <div><h1>竞赛</h1><p>限时比赛，赛后自动生成排名。${A.isAdmin() ? '' : '比赛中提交不计入题目首杀积分。'}</p></div>
         <div class="right">${A.isAdmin() ? '<button class="btn btn-primary" onclick="V.adminNewContest()">+ 创建竞赛</button>' : ''}</div>
       </div>
       ${list.length ? `<div class="grid grid-2">${list.map((c) => {
@@ -933,7 +933,7 @@ ${text}</textarea></div>
     const list = await A.get('/api/assignments');
     view().innerHTML = `
       <div class="page-head">
-        <div><h1>作业</h1><p>老师布置的练习，截止前完成全部题目可获得额外积分</p></div>
+        <div><h1>作业</h1><p>${A.isAdmin() ? '查看作业及完成情况' : '老师布置的练习，截止前完成全部题目可获得额外积分'}</p></div>
         <div class="right">${A.isAdmin() ? '<button class="btn btn-primary" onclick="V.adminNewAssignment()">+ 布置作业</button>' : ''}</div>
       </div>
       ${list.length ? `<div class="grid grid-2">${list.map((a) => {
@@ -943,7 +943,7 @@ ${text}</textarea></div>
             <div class="flex assignment-card-meta">
               ${assignmentCompletion(a)}
               <span class="badge ${cls}" data-assignment-status>${txt}</span>
-              <span class="badge" style="background:var(--amber-soft);color:var(--amber)">+${a.reward} 积分</span>
+              ${A.isAdmin() ? '' : `<span class="badge" style="background:var(--amber-soft);color:var(--amber)">+${a.reward} 积分</span>`}
               ${(a.class_names && a.class_names.length)
                 ? `<span class="badge info assignment-audience" title="${A.esc(a.audience)}">${A.esc(a.class_names[0])}${a.class_names.length > 1 ? ' 等 ' + a.class_names.length + ' 个班' : ''}</span>`
                 : '<span class="badge">全体</span>'}
@@ -968,7 +968,7 @@ ${text}</textarea></div>
           <div class="flex assignment-card-meta">
             ${assignmentCompletion(a)}
             <span class="badge ${cls}" data-assignment-status>${txt}</span>
-            <span class="badge" style="background:var(--amber-soft);color:var(--amber)">完成后 +${a.reward} 积分</span>
+            ${A.isAdmin() ? '' : `<span class="badge" style="background:var(--amber-soft);color:var(--amber)">完成后 +${a.reward} 积分</span>`}
             ${(a.class_names && a.class_names.length)
               ? `<span class="badge info assignment-audience">下发：${A.esc(a.audience)}</span>`
               : '<span class="badge">全体学生</span>'}

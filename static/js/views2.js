@@ -153,14 +153,14 @@
   // ============================================================ 积分
   V.pointsTab = 'log';
   V.points = async function () {
-    A.setCrumb([{ t: '积分与排行' }]);
-    if (!A.user) {
+    if (A.isAdmin()) {
+      A.setCrumb([{ t: '管理后台', href: '#/admin' }, { t: '学生积分排行' }]);
       const rank = await A.get('/api/points/rank');
-      view().innerHTML = `<div class="page-head"><div><h1>积分排行榜</h1>
-        <p>登录后可查看自己的积分明细</p></div></div>
-        ${V.rankTable(rank)}`;
+      view().innerHTML = `<div class="page-head"><h1>学生积分排行</h1>
+        <a class="btn btn-sm right" href="#/admin?tab=users">返回用户管理</a></div>${V.rankTable(rank)}`;
       return;
     }
+    A.setCrumb([{ t: '积分与排行' }]);
     const [log, rank] = await Promise.all([
       A.get('/api/points/log?page=1&page_size=30'),
       A.get('/api/points/rank'),
@@ -230,27 +230,27 @@
 
   // ============================================================ 商城
   V.mall = async function () {
+    if (A.isAdmin()) return V.adMall();
     A.setCrumb([{ t: '积分商城' }]);
     const [items, redemptions] = await Promise.all([
       A.get('/api/mall'),
-      A.user ? A.get('/api/redemptions') : Promise.resolve([]),
+      A.get('/api/redemptions'),
     ]);
-    const myPoints = A.user ? A.user.points : 0;
+    const myPoints = A.user.points;
 
     view().innerHTML = `
       <div class="page-head">
         <div><h1>积分商城</h1><p>用积分兑换奖品，兑换后凭记录找管理员领取</p></div>
         <div class="right">
-          ${A.user ? `<span class="pts-chip">🪙 ${myPoints} <small>可用积分</small></span>` : '<a class="btn btn-primary btn-sm" href="#/login">登录后兑换</a>'}
-          ${A.isAdmin() ? '<button class="btn btn-primary" onclick="V.adminNewItem()">+ 添加商品</button>' : ''}
+          <span class="pts-chip">🪙 ${myPoints} <small>可用积分</small></span>
         </div>
       </div>
 
       ${items.length ? `<div class="grid grid-auto">${items.map((it) => {
         const out = it.stock === 0;
-        const afford = A.user && myPoints >= it.cost;
+        const afford = myPoints >= it.cost;
         return `<div class="card mall-card">
-          <div class="mall-cover">${it.icon || '🎁'}</div>
+          <div class="mall-cover">${A.esc(it.icon || '🎁')}</div>
           <div class="mall-body">
             <div class="flex"><span class="mall-name">${A.esc(it.name)}</span>
               ${it.stock >= 0 ? `<span class="badge right">余 ${it.stock}</span>` : '<span class="badge right">不限量</span>'}</div>
@@ -258,17 +258,16 @@
             <div class="mall-foot">
               <span class="cost">🪙 ${it.cost}<small>积分</small></span>
               <div class="right flex" style="gap:6px">
-                ${A.isAdmin() ? `<button class="btn btn-sm btn-ghost" onclick="V.adminEditItem(${it.id})">编辑</button>` : ''}
-                <button class="btn btn-sm ${afford && !out ? 'btn-primary' : ''}" ${(!A.user || out) ? 'disabled' : ''}
-                  onclick="V.redeem(${it.id}, '${A.esc(it.name)}', ${it.cost})">
-                  ${out ? '已兑完' : (A.user ? (afford ? '兑换' : '积分不足') : '登录兑换')}</button>
+                <button class="btn btn-sm ${afford && !out ? 'btn-primary' : ''}" ${out ? 'disabled' : ''}
+                  data-item-name="${A.esc(it.name)}" onclick="V.redeem(${it.id}, this.dataset.itemName, ${it.cost})">
+                  ${out ? '已兑完' : (afford ? '兑换' : '积分不足')}</button>
               </div>
             </div>
           </div>
         </div>`;
-      }).join('')}</div>` : `<div class="card"><div class="card-body">${emptyBox('商城还没有商品', '管理员可以在右上角添加', '🎁')}</div></div>`}
+      }).join('')}</div>` : `<div class="card"><div class="card-body">${emptyBox('商城还没有商品', '', '🎁')}</div></div>`}
 
-      ${A.user ? `<div class="card" style="margin-top:20px">
+      <div class="card" style="margin-top:20px">
         <div class="card-head"><h3>我的兑换记录</h3></div>
         ${redemptions.length ? `<div class="table-wrap"><table class="tbl">
           <thead><tr><th>商品</th><th class="num">数量</th><th class="num">花费</th><th>状态</th><th>时间</th><th>备注</th></tr></thead>
@@ -281,7 +280,7 @@
             <td class="small muted">${A.esc(r.admin_note || r.note || '—')}</td>
           </tr>`).join('')}</tbody></table></div>`
           : `<div class="card-body">${emptyBox('还没有兑换记录', '攒够积分来换点东西吧', '🧾')}</div>`}
-      </div>` : ''}`;
+      </div>`;
   };
 
   V.redStatus = function (s) {
@@ -291,6 +290,7 @@
 
   V.redeem = async function (id, name, cost) {
     if (!A.user) return A.go('#/login');
+    if (A.isAdmin()) return A.go('#/mall');
     const ok = await A.confirm(`确定用 <b>${cost}</b> 积分兑换「${A.esc(name)}」吗？<br>
       <span class="small muted">兑换后积分立即扣除，请到管理员处领取实物。</span>`,
       { title: '确认兑换', okText: '确认兑换' });
@@ -316,6 +316,8 @@
       return;
     }
     const u = d.user, st = d.stats;
+    const isAdmin = u.role === 'admin';
+    if (isAdmin && tab === 'red') tab = 'set';
     A.setCrumb([{ t: '个人中心' }]);
 
     view().innerHTML = `
@@ -325,8 +327,8 @@
           <div style="flex:1;min-width:180px">
             <div class="flex" style="gap:8px">
               <h1 style="font-size:20px">${A.esc(u.display_name)}</h1>
-              ${u.role === 'admin' ? '<span class="badge primary">管理员</span>' : ''}
-              <span class="badge" style="background:var(--amber-soft);color:var(--amber)">${A.esc(u.level)}</span>
+              ${isAdmin ? '<span class="badge primary">管理员</span>'
+                : `<span class="badge" style="background:var(--amber-soft);color:var(--amber)">${A.esc(u.level)}</span>`}
             </div>
             <div class="small muted" style="margin-top:3px">${u.uid ? 'UID' : '登录标识'} ${A.esc(u.username)} · 注册于 ${A.fmtDate(u.created_at)}</div>
             <div class="small" style="margin-top:6px;color:var(--text-2)">${A.esc(u.bio || '这个人很懒，什么都没写。')}</div>
@@ -334,7 +336,7 @@
           <div class="flex" style="gap:22px">
             <div style="text-align:center"><div style="font-size:20px;font-weight:700">${st.solved}</div><div class="small muted">通过题目</div></div>
             <div style="text-align:center"><div style="font-size:20px;font-weight:700">${st.submissions}</div><div class="small muted">提交次数</div></div>
-            <div style="text-align:center"><div style="font-size:20px;font-weight:700;color:var(--amber)">${u.points}</div><div class="small muted">积分</div></div>
+            ${isAdmin ? '' : `<div style="text-align:center"><div style="font-size:20px;font-weight:700;color:var(--amber)">${u.points}</div><div class="small muted">积分</div></div>`}
             ${st.rank === null ? '' : `<div style="text-align:center"><div style="font-size:20px;font-weight:700">#${st.rank}</div><div class="small muted">排名</div></div>`}
           </div>
         </div>
@@ -343,7 +345,8 @@
       <div class="tabs profile-tabs">
         <button class="tab ${tab === 'set' ? 'on' : ''}" onclick="V.profile()">账号设置</button>
         <button class="tab ${tab === 'subs' ? 'on' : ''}" onclick="V.profile('subs')">我的提交</button>
-        <button class="tab ${tab === 'red' ? 'on' : ''}" onclick="V.profile('red')">我的兑换</button>
+        ${isAdmin ? `<a class="tab" href="#/mall">商城商品</a><a class="tab" href="#/redemptions">学生兑换</a>`
+          : `<button class="tab ${tab === 'red' ? 'on' : ''}" onclick="V.profile('red')">我的兑换</button>`}
       </div>
       <div id="pfBody"></div>`;
 
@@ -466,7 +469,7 @@
   const ATABS = [
     ['overview', '概览', 'chart'], ['problems', '题目', 'list'], ['users', '用户', 'user'],
     ['classes', '班级', 'layers'], ['contests', '竞赛', 'trophy'], ['assignments', '作业', 'clip'],
-    ['resources', '资料', 'book'], ['mall', '商城', 'gift'], ['redemptions', '兑换处理', 'coin'],
+    ['resources', '资料', 'book'],
     ['plagiarism', '代码查重', 'scan'], ['settings', '设置', 'shield'],
   ];
 
@@ -476,10 +479,12 @@
       view().innerHTML = `<div class="card"><div class="card-body">${emptyBox('需要管理员权限', '', '🔒')}</div></div>`;
       return;
     }
+    if (A.query.tab === 'mall') return A.go('#/mall', true);
+    if (A.query.tab === 'redemptions') return A.go('#/redemptions', true);
     if (A.query.tab) V.adminTab = A.query.tab;
     A.setCrumb([{ t: '管理后台' }]);
     view().innerHTML = `
-      <div class="page-head"><div><h1>管理后台</h1><p>维护题库、竞赛、作业、资料与积分商城</p></div>
+      <div class="page-head"><div><h1>管理后台</h1><p>维护题库、竞赛、作业和资料</p></div>
         <div class="right small muted">当前管理员：${A.esc(A.user.display_name)}</div></div>
       <div class="tabs pill" style="flex-wrap:wrap">
         ${ATABS.map(([k, t]) => `<button class="tab ${V.adminTab === k ? 'on' : ''}"
@@ -489,7 +494,7 @@
     const fns = {
       overview: V.adOverview, problems: V.adProblems, users: V.adUsers,
       classes: V.adClasses, contests: V.adContests, assignments: V.adAssignments,
-      resources: V.adResources, mall: V.adMall, redemptions: V.adRedemptions,
+      resources: V.adResources,
       plagiarism: V.adPlagiarism, settings: V.adSettings,
     };
     await (fns[V.adminTab] || V.adOverview)();
@@ -980,6 +985,7 @@
               aria-label="搜索用户" value="${A.esc(kw)}"
               onkeydown="if(event.key==='Enter')V.adSearchUser(this.value)">
             <a class="btn btn-sm" href="/api/admin/export/grades?scope=overall">导出总成绩</a>
+            <a class="btn btn-sm" href="#/points">学生积分排行</a>
             <button class="btn btn-sm" onclick="V.importUsers()">批量导入学生</button>
           </div></div>
 
@@ -1017,11 +1023,11 @@
               ? u.classes.map((n) => `<span class="tag">${A.esc(n)}</span>`).join('')
               : '<span class="muted small">—</span>'}</td>
             <td class="num small">${u.solved}</td>
-            <td class="num"><b style="color:var(--amber)">${u.points}</b></td>
+            <td class="num">${u.role === 'admin' ? '—' : `<b style="color:var(--amber)">${u.points}</b>`}</td>
             <td class="small muted">${A.fmtDate(u.created_at)}</td>
             <td class="num">
-              <button class="btn btn-sm btn-ghost" data-name="${A.esc(u.real_name || u.display_name)}"
-                onclick="V.adAdjust(${u.id}, this.dataset.name)">调积分</button>
+              ${u.role === 'user' ? `<button class="btn btn-sm btn-ghost" data-name="${A.esc(u.real_name || u.display_name)}"
+                onclick="V.adAdjust(${u.id}, this.dataset.name)">调积分</button>` : ''}
               <button class="btn btn-sm btn-ghost" onclick="V.adResetPw(${u.id})">重置密码</button>
               ${u.role === 'user' && !u.uid ? `<button class="btn btn-sm btn-ghost" onclick="V.adSetUid(${u.id}, ${!u.real_name})">补录 UID</button>` : ''}
               ${u.role === 'admin'
@@ -2188,19 +2194,20 @@
 
   // ---------- 商城管理
   V.adMall = async function () {
-    const items = await A.get('/api/mall');
-    const box = document.getElementById('adBody');
-    box.innerHTML = `
-      <div class="flex" style="margin-bottom:14px">
-        <span class="small muted">共 ${items.length} 件商品，学生兑换后在此处理</span>
-        <button class="btn btn-primary btn-sm right" onclick="V.adminNewItem()">+ 添加商品</button>
+    const items = await A.get('/api/admin/mall');
+    if (A.route !== '/mall') return;
+    A.setCrumb([{ t: '个人中心', href: '#/profile' }, { t: '商城商品' }]);
+    view().innerHTML = `
+      <div class="page-head">
+        <div><h1>商城商品</h1><p>共 ${items.length} 件商品</p></div>
+        <div class="right"><button class="btn btn-primary" onclick="V.adminNewItem()">添加商品</button></div>
       </div>
       <div class="card"><div class="table-wrap"><table class="tbl">
         <thead><tr><th style="width:60px"></th><th>商品</th><th style="width:100px">分类</th>
           <th class="num" style="width:90px">积分</th><th class="num" style="width:90px">库存</th>
           <th style="width:90px">状态</th><th style="width:150px"></th></tr></thead>
         <tbody>${items.map((it) => `<tr>
-          <td style="font-size:22px">${it.icon || '🎁'}</td>
+          <td style="font-size:22px">${A.esc(it.icon || '🎁')}</td>
           <td><div class="cell-title">${A.esc(it.name)}</div>
             <div class="cell-sub">${A.esc(it.description || '')}</div></td>
           <td class="small">${A.esc(it.category)}</td>
@@ -2226,7 +2233,7 @@
   };
 
   V.adminEditItem = async function (id) {
-    const items = await A.get('/api/mall');
+    const items = await A.get('/api/admin/mall');
     const it = items.find((x) => x.id === id);
     if (!it) return A.toast('商品不存在', 'err');
     V.if_ = { id: it.id, name: it.name, description: it.description, icon: it.icon, category: it.category,
@@ -2273,18 +2280,20 @@
       if (f.id) await A.put('/api/admin/mall/' + f.id, f);
       else await A.post('/api/admin/mall', f);
       A.closeModal(); A.toast('已保存');
-      if (A.route.startsWith('/admin')) V.admin(); else V.mall();
+      if (A.route === '/mall') V.adMall();
     } catch (e) { A.toast(e.message, 'err'); }
   };
 
   // ---------- 兑换处理
   V.adRedemptions = async function () {
+    if (!A.isAdmin()) return A.go('#/profile', true);
     const list = await A.get('/api/redemptions?all=1');
-    const box = document.getElementById('adBody');
+    if (A.route !== '/redemptions') return;
     const pendingCount = list.filter((r) => r.status === 'pending').length;
-    box.innerHTML = `
-      <div class="flex" style="margin-bottom:14px">
-        <span class="small muted">共 ${list.length} 条兑换记录 · 待处理 ${pendingCount} 条</span>
+    A.setCrumb([{ t: '个人中心', href: '#/profile' }, { t: '学生兑换' }]);
+    view().innerHTML = `
+      <div class="page-head">
+        <div><h1>学生兑换</h1><p>共 ${list.length} 条兑换记录 · 待处理 ${pendingCount} 条</p></div>
       </div>
       ${list.length ? `<div class="card"><div class="table-wrap"><table class="tbl">
         <thead><tr><th>学生</th><th>商品</th><th class="num" style="width:70px">数量</th>

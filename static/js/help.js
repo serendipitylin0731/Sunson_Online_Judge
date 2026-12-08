@@ -117,7 +117,7 @@
       { title: '导出成绩和复核提交', image: 'plagiarism-review.png',
         caption: '代码查重的题目、阈值、开始查重和打开对比', steps: [
           '在「用户」「作业」或「竞赛」点击对应导出按钮。需要复核代码时，可以在「评测记录」打开某次提交，或在后台「代码查重」查看相似结果。',
-          '在「设置」管理站点、登录与公告，在「资料」「商城」「兑换」维护授课材料、商品和学生兑换申请。',
+          '在后台「设置」管理站点、登录与公告，在「资料」维护授课材料。进入「个人中心 → 商城商品」维护商品，进入「个人中心 → 学生兑换」处理学生申请。',
         ] },
       ],
     },
@@ -138,8 +138,9 @@
   }
 
   window.V.help = function () {
-    const groups = [{ title: '学习使用', topics: studentTopics }];
-    if (A.isAdmin()) groups.push({ title: '后台管理', topics: adminTopics });
+    const isAdmin = A.isAdmin();
+    const groups = [{ title: '学习使用', topics: isAdmin ? studentTopics.filter((topic) => topic.id !== 'points') : studentTopics }];
+    if (isAdmin) groups.push({ title: '后台管理', topics: adminTopics });
     const active = groups.flatMap((group) => group.topics).find((topic) => topic.id === A.query.topic) || studentTopics[0];
     A.setCrumb([{ t: '使用说明' }]);
     document.getElementById('view').innerHTML = `

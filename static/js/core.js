@@ -398,7 +398,11 @@
   App.renderSide = function () {
     const nav = document.getElementById('nav');
     if (!nav) return;
-    const items = [
+    const admin = App.isAdmin();
+    const profile = { h: '#/profile', t: '个人中心', i: 'user', key: 'profile' };
+    const items = admin ? [
+      { h: '#/admin', t: '管理后台', i: 'shield', key: 'admin' }, profile,
+    ] : [
       { h: '#/', t: '首页', i: 'home', key: 'home' },
       { h: '#/problems', t: '题库', i: 'list', key: 'problems' },
       { h: '#/discuss', t: '讨论区', i: 'chat', key: 'discuss' },
@@ -408,13 +412,14 @@
       { sep: '我的' },
       { h: '#/points', t: '积分与排行', i: 'coin', key: 'points' },
       { h: '#/mall', t: '积分商城', i: 'gift', key: 'mall' },
-      { h: '#/profile', t: '个人中心', i: 'user', key: 'profile' },
+      profile,
     ];
-    if (App.isAdmin()) items.push({ sep: '管理' }, { h: '#/admin', t: '管理后台', i: 'shield', key: 'admin' });
+    nav.classList.toggle('admin-nav', admin);
 
     const seg = (location.hash || '#/').replace(/^#\/?/, '').split('?')[0].split('/')[0] || 'home';
     const ALIAS = { problem: 'problems', submission: 'submissions', contest: 'contests', assignment: 'assignments' };
-    const cur = ALIAS[seg] || seg;
+    const cur = admin && ['mall', 'redemptions'].includes(seg) ? 'profile'
+      : admin && seg === 'points' ? 'admin' : ALIAS[seg] || seg;
     nav.innerHTML = items.map((it) => {
       if (it.sep) return `<div class="nav-group">${it.sep}</div>`;
       const active = it.key === cur || (it.key === 'home' && seg === 'home');
@@ -485,6 +490,7 @@
     [/^\/resources$/, () => V.resources()],
     [/^\/points$/, () => V.points()],
     [/^\/mall$/, () => V.mall()],
+    [/^\/redemptions$/, () => V.adRedemptions()],
     [/^\/profile$/, () => V.profile()],
     [/^\/help$/, () => V.help()],
     [/^\/admin$/, () => V.admin()],
@@ -533,6 +539,10 @@
     if (path !== '/' && path !== '/login' && path !== '/register' && !App.user) {
       view.replaceChildren();
       App.requireLogin();
+      return;
+    }
+    if (path === '/' && App.isAdmin()) {
+      App.go('#/admin', true);
       return;
     }
 

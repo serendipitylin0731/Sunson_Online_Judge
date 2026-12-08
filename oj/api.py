@@ -84,14 +84,15 @@ def public_user(u):
     if not u:
         return None
     u = dict(u)
+    points = u['points'] if u['role'] != 'admin' else None
     return {
         'id': u['id'], 'uid': u['uid'], 'username': u['uid'] or u['username'], 'display_name': u['display_name'],
         'real_name': u.get('real_name', ''),
         'name_locked': bool(u.get('name_locked')),
         'email': u.get('email', ''), 'role': u['role'], 'status': u['status'],
-        'points': u['points'], 'bio': u.get('bio', ''),
+        'points': points, 'bio': u.get('bio', ''),
         'created_at': u['created_at'], 'last_login': u.get('last_login'),
-        'level': db.level_of(u['points']),
+        'level': db.level_of(points) if points is not None else None,
     }
 
 
@@ -560,7 +561,7 @@ def api_me(req):
             'rank': None if u['role'] == 'admin' else conn.execute(
                 "SELECT COUNT(*)+1 FROM users WHERE status='active' AND role<>'admin' "
                 "AND (points>? OR (points=? AND id<?))", (u['points'], u['points'], u['id'])).fetchone()[0],
-            'redemptions': db.one(conn.execute(
+            'redemptions': None if u['role'] == 'admin' else db.one(conn.execute(
                 'SELECT COUNT(*) c FROM redemptions WHERE user_id=?', (u['id'],)))['c'],
         }
         return {'user': public_user(u), 'stats': st}
@@ -1455,6 +1456,8 @@ def api_points_log(req):
     uid = int(q['user_id']) if q.get('user_id') else (req.user['id'] if req.user else 0)
     need(uid, '请先登录', 401)
     with db.get_conn() as conn:
+        target = db.one(conn.execute('SELECT role FROM users WHERE id=?', (uid,)))
+        need(not target or target['role'] != 'admin', '积分明细仅适用于学生账号', 403)
         total = db.one(conn.execute('SELECT COUNT(*) c FROM points_log WHERE user_id=?', (uid,)))['c']
         items = db.rows(conn.execute(
             'SELECT * FROM points_log WHERE user_id=? ORDER BY id DESC LIMIT ? OFFSET ?',
@@ -1486,25 +1489,26 @@ def api_points_rank(req):
 # =====================================================================
 @route('GET', r'/api/mall', auth='user')
 def api_mall(req):
+    need(req.user['role'] == 'user', '积分商城仅供学生兑换', 403)
     with db.get_conn() as conn:
-        items = db.rows(conn.execute(
-            'SELECT * FROM mall_items ' + ('' if (req.user and req.user['role'] == 'admin') else 'WHERE visible=1')
-            + ' ORDER BY sort ASC, id ASC'))
-        return items
+        return db.rows(conn.execute('SELECT * FROM mall_items WHERE visible=1 ORDER BY sort ASC, id ASC'))
 
 
 @route('POST', r'/api/mall/(\d+)/redeem', auth='user')
 def api_mall_redeem(req):
+    need(req.user['role'] == 'user', '积分商城仅供学生兑换', 403)
     iid = int(req.params[0])
     count = max(1, int(req.body.get('count') or 1))
     note = (req.body.get('note') or '').strip()[:200]
     with db.get_conn() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        u = db.one(conn.execute('SELECT id,role,points FROM users WHERE id=?', (req.user['id'],)))
+        need(u and u['role'] == 'user', '积分商城仅供学生兑换', 403)
         it = db.one(conn.execute('SELECT * FROM mall_items WHERE id=?', (iid,)))
         need(it and it['visible'], '商品不存在', 404)
         need(it['stock'] != 0, '该商品已兑完')
         need(it['stock'] < 0 or it['stock'] >= count, '库存不足')
         cost = it['cost'] * count
-        u = db.one(conn.execute('SELECT * FROM users WHERE id=?', (req.user['id'],)))
         need(u['points'] >= cost, '积分不足，还需要 %d 积分' % (cost - u['points']))
         conn.execute('UPDATE users SET points = points - ? WHERE id=?', (cost, u['id']))
         bal = db.one(conn.execute('SELECT points FROM users WHERE id=?', (u['id'],)))['points']
@@ -1528,7 +1532,7 @@ def api_redemptions(req):
                 'FROM redemptions r JOIN users u ON u.id=r.user_id '
                 'ORDER BY (r.status=\'pending\') DESC, r.id DESC LIMIT 300'))
         else:
-            need(req.user, '请先登录', 401)
+            need(req.user['role'] == 'user', '个人兑换记录仅适用于学生账号', 403)
             items = db.rows(conn.execute(
                 f'SELECT r.*, u.display_name, {_visible_login_id(True)} AS username FROM redemptions r JOIN users u ON u.id=r.user_id '
                 'WHERE r.user_id=? ORDER BY r.id DESC', (req.user['id'],)))
@@ -1542,14 +1546,15 @@ def api_redeem_handle(req):
     note = (req.body.get('note') or '').strip()[:200]
     need(action in ('approved', 'rejected', 'delivered'), '无效的操作')
     with db.get_conn() as conn:
+        conn.execute('BEGIN IMMEDIATE')
         r = db.one(conn.execute('SELECT * FROM redemptions WHERE id=?', (rid,)))
         need(r, '记录不存在', 404)
         if action == 'rejected' and r['status'] != 'rejected':
-            db.award_points(conn, r['user_id'], r['cost'], '兑换被驳回，退回积分：%s' % r['item_name'],
-                            'refund', rid)
-            it = db.one(conn.execute('SELECT stock FROM mall_items WHERE id=?', (r['item_id'],)))
-            if it and it['stock'] >= 0:
-                conn.execute('UPDATE mall_items SET stock = stock + ? WHERE id=?', (r['count'], r['item_id']))
+            refunded = db.award_points_once(conn, r['user_id'], 'refund', rid, r['cost'],
+                                           '兑换被驳回，退回积分：%s' % r['item_name'])
+            if refunded:
+                conn.execute('UPDATE mall_items SET stock=stock+? WHERE id=? AND stock>=0',
+                             (r['count'], r['item_id']))
         conn.execute('UPDATE redemptions SET status=?, admin_note=?, handled_at=? WHERE id=?',
                      (action, note, db.now_str(), rid))
         return {'ok': True}
@@ -1859,7 +1864,7 @@ def api_admin_user_action(req):
     uid = int(req.params[0])
     action = req.body.get('action')
     with db.get_conn() as conn:
-        if action == 'set_uid':
+        if action in ('set_uid', 'adjust_points'):
             conn.execute('BEGIN IMMEDIATE')
         u = db.one(conn.execute('SELECT * FROM users WHERE id=?', (uid,)))
         need(u, '用户不存在', 404)
@@ -1898,6 +1903,7 @@ def api_admin_user_action(req):
             conn.execute('DELETE FROM sessions WHERE user_id=?', (uid,))
             return {'message': '密码已重置为：' + pw}
         elif action == 'adjust_points':
+            need(u['role'] == 'user', '仅可调整学生账号的积分', 403)
             delta = int(req.body.get('delta') or 0)
             reason = (req.body.get('reason') or '管理员调整').strip()[:50]
             db.award_points(conn, uid, delta, reason, 'admin', req.user['id'])
@@ -2456,6 +2462,12 @@ def api_admin_resource_delete(req):
 
 
 # ---------- 商城
+@route('GET', r'/api/admin/mall', auth='admin')
+def api_admin_mall_list(req):
+    with db.get_conn() as conn:
+        return db.rows(conn.execute('SELECT * FROM mall_items ORDER BY sort ASC, id ASC'))
+
+
 @route('POST', r'/api/admin/mall', auth='admin')
 def api_admin_mall_create(req):
     b = req.body
