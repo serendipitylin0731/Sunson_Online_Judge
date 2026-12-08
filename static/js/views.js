@@ -284,6 +284,7 @@
               <h2><span class="small muted mono">P${p.id}</span> ${A.esc(p.title)}</h2>
               <div class="flex problem-badges">
                 ${A.diffBadge(p.difficulty)}
+                <span class="badge problem-points">满分 ${A.esc(p.max_score ?? 100)} 分</span>
                 ${p.editor ? '<span class="badge info">代码填空 / 局部实现</span>' : ''}
               </div>
             </div>
@@ -293,7 +294,7 @@
             <button class="tab" data-tab="desc" onclick="V.switchTab('desc')">题目描述</button>
             <button class="tab" data-tab="mine" onclick="V.switchTab('mine')">我的评测</button>
             <button class="tab" data-tab="posts" onclick="V.switchTab('posts')">题解讨论
-              ${p.discussion_unlocked ? '' : '<span class="small muted">满分解锁</span>'}</button>
+              ${p.discussion_unlocked ? '' : '<span class="small muted">通过解锁</span>'}</button>
           </div>
           <div class="card-body" id="pTab"></div>
         </section>
@@ -404,7 +405,7 @@
     box.scrollTop = 0;
     if (t === 'posts') {
       if (p.discussion_unlocked) V.problemPosts(box, p);
-      else box.innerHTML = emptyBox('本题满分后解锁题解和讨论');
+      else box.innerHTML = emptyBox('通过本题后解锁题解和讨论');
       return;
     }
 
@@ -816,12 +817,12 @@ ${text}</textarea></div>
     view().innerHTML = `
       <div class="verdict ${cls}" style="margin-bottom:16px">
         <div class="big">${big}</div>
-        <div style="flex:1">
+        <div class="verdict-main">
           <h2>${A.esc(label)}</h2>
           <div class="sub">提交 #${s.id} · ${A.esc(s.problem_title)} · ${A.esc(s.user.display_name)} · ${A.fmtDate(s.created_at)}</div>
         </div>
-        <div style="text-align:right">
-          <div style="font-size:22px;font-weight:700;letter-spacing:-.02em">${s.score}<span style="font-size:13px;color:var(--muted)"> / 100</span></div>
+        <div class="verdict-score">
+          <div style="font-size:22px;font-weight:700;letter-spacing:-.02em">${A.esc(s.score)}<span style="font-size:13px;color:var(--muted)"> / ${A.esc(s.max_score ?? 100)}</span></div>
           ${isVoid ? '' : `<div class="small muted">${passed} / ${s.detail_count} ${unit}通过 · ${s.time_used} ms</div>`}
         </div>
       </div>
@@ -838,6 +839,7 @@ ${text}</textarea></div>
                 <div class="case-row">
                   <span class="no">${unit} ${c.case}</span>
                   ${A.statusBadge(c.status)}
+                  ${c.max_score != null ? `<span class="small case-points">${A.esc(c.score)} / ${A.esc(c.max_score)} 分</span>` : ''}
                   <span class="mono small muted">${c.time} ms</span>
                   <span class="msg" title="${A.esc(c.message || '')}">${A.esc(c.message || '')}</span>
                 </div>`).join('') : `<div class="empty" style="padding:26px"><div class="ico">${s.status === 'PD' || s.status === 'JD' ? '⌛' : '📭'}</div>
@@ -895,6 +897,11 @@ ${text}</textarea></div>
 
   // ============================================================ 竞赛
   const CSTAT = { upcoming: ['未开始', 'info'], running: ['进行中', 'ok'], ended: ['已结束', ''] };
+  const contestKinds = {
+    acm: { name: 'ACM 赛制', ranking: '按通过题数，罚时少者优先' },
+    ioi: { name: 'IOI 赛制', ranking: '每题取最高分，按总分排名' },
+    oi: { name: 'OI 赛制', ranking: '每题取最后一次有效评测得分，按总分排名' },
+  };
 
   V.contests = async function () {
     A.setCrumb([{ t: '竞赛' }]);
@@ -902,7 +909,6 @@ ${text}</textarea></div>
     const list = await A.get('/api/contests');
     if (A.route !== '/contests' || A.query !== query) return;
     const isAdmin = A.isAdmin();
-    const kinds = { acm: 'ACM 赛制', ioi: 'IOI 赛制' };
     view().innerHTML = `
       <div class="page-head">
         <div><h1>竞赛</h1><p>限时比赛，赛后自动生成排名。${isAdmin ? '' : '比赛中提交不计入题目首杀积分。'}</p></div>
@@ -914,7 +920,7 @@ ${text}</textarea></div>
           <div class="card-body">
             <div class="flex" style="margin-bottom:8px">
               <span class="badge ${cls}">${txt}</span>
-              <span class="badge">${kinds[c.kind] || ''}</span>
+              <span class="badge">${contestKinds[c.kind]?.name || ''}</span>
               ${isAdmin && !c.visible ? '<span class="badge warn">隐藏</span>' : ''}
               ${c.need_password ? '<span class="badge warn">🔑 需密码</span>' : ''}
               <span class="right small muted">${c.problem_count} 题 · ${c.participants} 人</span>
@@ -956,7 +962,7 @@ ${text}</textarea></div>
           ${activityTimer(c, 'contest')}
           <div class="flex activity-detail-meta">
             <span class="badge ${cls}" data-activity-status>${txt}</span>
-            <span class="badge">${c.kind === 'acm' ? 'ACM 赛制' : 'IOI 赛制'}</span>
+            <span class="badge">${contestKinds[c.kind]?.name || ''}</span>
             <span class="badge">${c.problem_count} 道题</span>
             <span class="badge">${c.participants} 人参赛</span>
             ${c.joined ? '<span class="badge primary">已报名</span>' : ''}
@@ -997,6 +1003,7 @@ ${text}</textarea></div>
     const box = document.getElementById('cBody');
     const c = V._contest;
     if (!box || !c) return;
+    const isAcm = c.kind === 'acm';
 
     if (t === 'problems') {
       if (!c.started) {
@@ -1004,14 +1011,18 @@ ${text}</textarea></div>
         return;
       }
       box.innerHTML = `<div class="card"><div class="table-wrap"><table class="tbl">
-        <thead><tr><th style="width:70px">题号</th><th>题目</th><th style="width:130px">难度</th><th style="width:120px">我的状态</th><th class="num" style="width:90px"></th></tr></thead>
+        <thead><tr><th style="width:70px">题号</th><th>题目</th><th style="width:130px">难度</th>
+          ${isAcm ? '' : '<th class="num">满分</th><th class="num">我的得分</th>'}
+          <th style="width:120px">我的状态</th><th class="num" style="width:90px"></th></tr></thead>
         <tbody>${c.problems.map((p) => `<tr class="row-link" onclick="App.go('#/problem/${p.problem_id}?contest=${c.id}')">
           <td><b class="mono">${p.alias}</b></td>
           <td class="cell-title">${A.esc(p.title)}</td>
           <td>${A.diffBadge(p.difficulty)}</td>
+          ${isAcm ? '' : `<td class="num">${A.esc(p.max_score ?? '—')}</td>
+            <td class="num">${p.my && !['PD', 'JD', 'VOID'].includes(p.my.status) ? A.esc(p.my.score) : '—'}</td>`}
           <td>${p.my ? A.statusBadge(p.my.status) : '<span class="badge">未提交</span>'}</td>
           <td class="num"><span class="btn btn-sm btn-primary" style="pointer-events:none">去做题</span></td>
-        </tr>`).join('') || `<tr><td colspan="5">${emptyBox('这场比赛还没有题目')}</td></tr>`}</tbody></table></div></div>`;
+        </tr>`).join('') || `<tr><td colspan="${isAcm ? 5 : 7}">${emptyBox('这场比赛还没有题目')}</td></tr>`}</tbody></table></div></div>`;
     }
 
     if (t === 'standings') {
@@ -1019,27 +1030,27 @@ ${text}</textarea></div>
       const aliases = c.problems.map((p) => p.alias);
       box.innerHTML = `
         <div class="card">
-          <div class="card-head"><h3>${c.kind === 'acm' ? '排名（按通过题数，罚时少者优先）' : '排名（按总分）'}</h3>
+          <div class="card-head"><h3>排名（${contestKinds[c.kind]?.ranking || '按总分'}）</h3>
             <div class="right small muted">共 ${sb.length} 人</div></div>
           ${sb.length ? `<div class="table-wrap"><table class="tbl">
             <thead><tr><th style="width:64px">名次</th><th>选手</th>
-              <th class="center" style="width:80px">${c.kind === 'acm' ? '通过' : '总分'}</th>
-              <th class="num" style="width:90px">${c.kind === 'acm' ? '罚时' : 'AC'}</th>
+              <th class="center" style="width:80px">${isAcm ? '通过' : '总分'}</th>
+              <th class="num" style="width:90px">${isAcm ? '罚时' : 'AC'}</th>
               ${aliases.map((a) => `<th class="center" style="width:52px">${a}</th>`).join('')}
             </tr></thead>
             <tbody>${sb.map((r) => `<tr>
               <td><span class="medal ${r.rank <= 3 ? 'm' + r.rank : ''}">${r.rank}</span></td>
               <td class="cell-title">${A.esc(r.user.display_name)}</td>
-              <td class="center"><b>${c.kind === 'acm' ? r.solved : r.score}</b></td>
-              <td class="num small muted">${c.kind === 'acm' ? r.penalty : r.solved}</td>
+              <td class="center"><b>${isAcm ? r.solved : A.esc(r.score)}</b></td>
+              <td class="num small muted">${isAcm ? r.penalty : r.solved}</td>
               ${aliases.map((a) => {
                 const cell = r.problems[a] || {};
-                if (c.kind === 'acm') {
+                if (isAcm) {
                   const st = cell.status;
                   return `<td class="center">${st === 'AC' ? '<span class="st-cell ac">✓</span>' : st === 'WA' ? '<span class="st-cell wa">✗</span>' : '<span class="st-cell zero">·</span>'}</td>`;
                 }
-                const sc = cell.status;
-                return `<td class="center"><span class="st-cell ${sc === 100 ? 'ac' : sc > 0 ? 'wa' : 'zero'}">${sc || '·'}</span></td>`;
+                const style = cell.accepted ? 'ac' : cell.verdict ? 'wa' : 'zero';
+                return `<td class="center"><span class="st-cell contest-score ${style}">${cell.verdict ? A.esc(cell.status) : '·'}</span></td>`;
               }).join('')}
             </tr>`).join('')}</tbody></table></div>`
             : `<div class="card-body">${emptyBox('还没有人提交', '', '🏅')}</div>`}

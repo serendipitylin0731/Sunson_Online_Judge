@@ -697,12 +697,21 @@
 
   // ---------- 题目表单
   const checkingProblemForms = new WeakSet();
+
+  function distributeProblemPoints(count, total = 100n) {
+    if (!count) return [];
+    const size = BigInt(count);
+    const base = total / size;
+    const extra = Number(total % size);
+    return Array.from({ length: count }, (_, i) => String(base + (i < extra ? 1n : 0n)));
+  }
+
   V.adminNewProblem = function () {
     V.pf = {
       id: null, title: '', difficulty: A.meta.difficulties[0], tags: [], time_limit: 1000, memory_limit: 256,
       visible: true, contest_only: false, description: '', input_desc: '', output_desc: '',
       hint: '', source: '', templated: false, code_template: '',
-      score_mode: 'tests', blank_keys: [], reference_code: '',
+      score_mode: 'tests', blank_keys: [], blank_points: [], reference_code: '',
       samples: [{ input: '', output: '' }], testcases: [{ input: '', output: '' }],
     };
     V.openProblemForm();
@@ -710,6 +719,16 @@
 
   V.adminEditProblem = async function (id) {
     const p = await A.get('/api/admin/problems/' + id);
+    const testcases = p.testcases?.length ? p.testcases.map((test) => ({ ...test })) : [{ input: '', output: '' }];
+    const blankKeys = p.blank_keys || [];
+    const byBlank = p.score_mode === 'blanks';
+    const defaults = distributeProblemPoints(byBlank ? blankKeys.length : enteredCases(testcases).length);
+    const weights = (p.case_points || []).map(String);
+    const custom = weights.length === defaults.length &&
+      (p.case_points_custom ?? weights.some((weight, i) => weight !== defaults[i]));
+    if (custom && !byBlank) {
+      enteredCases(testcases).forEach((test, i) => { test.points = weights[i]; });
+    }
     V.pf = {
       id: p.id, title: p.title, difficulty: p.difficulty, tags: p.tags || [],
       time_limit: p.time_limit, memory_limit: p.memory_limit,
@@ -717,9 +736,10 @@
       description: p.description, input_desc: p.input_desc, output_desc: p.output_desc,
       hint: p.hint, source: p.source,
       templated: Boolean(p.code_template), code_template: p.code_template || '',
-      score_mode: p.score_mode || 'tests', blank_keys: p.blank_keys || [], reference_code: p.reference_code || '',
+      score_mode: p.score_mode || 'tests', blank_keys: blankKeys, blank_points: custom && byBlank ? weights : [],
+      reference_code: p.reference_code || '',
       samples: (p.samples && p.samples.length) ? p.samples : [{ input: '', output: '' }],
-      testcases: (p.testcases && p.testcases.length) ? p.testcases : [{ input: '', output: '' }],
+      testcases,
     };
     V.openProblemForm();
   };
@@ -741,6 +761,97 @@
       ${tags.map((tag, i) => `<button type="button" class="btn btn-sm" onclick="V.pfChangeTags('', ${i})"
         aria-label="移除标签 ${A.esc(tag)}">${A.esc(tag)} ×</button>`).join('')}`;
   }
+
+  function problemPointEntries(form) {
+    const byBlank = form.templated && form.score_mode === 'blanks';
+    const rows = byBlank ? form.blank_keys.map((_, index) => ({ index, points: form.blank_points[index] }))
+      : form.testcases.flatMap((test, index) => caseEntered(test) ? [{ index, points: test.points }] : []);
+    const defaults = distributeProblemPoints(rows.length);
+    return rows.map(({ index, points }, i) => ({ index, custom: points !== undefined, value: points ?? defaults[i] }));
+  }
+
+  function validProblemPoints(points) { return /^[0-9]+$/.test(points); }
+
+  function problemPointTotal(entries) {
+    let total = 0n;
+    for (const { value } of entries) {
+      if (!validProblemPoints(value)) return '满分待确认';
+      total += BigInt(value);
+    }
+    return `满分 ${total} 分`;
+  }
+
+  function problemPointsHtml(form) {
+    const entries = problemPointEntries(form);
+    if (!entries.length) return '';
+    const name = form.templated && form.score_mode === 'blanks' ? '填空' : '测试点';
+    return `<div class="problem-points-title">
+        <h3>分项分值</h3><output id="pfPointTotal" aria-live="polite">${problemPointTotal(entries)}</output>
+        <button class="btn btn-sm" type="button" id="pfResetPoints" onclick="V.pfResetPoints()">恢复 100 分均分</button>
+      </div>
+      <p class="hint">每个${name}可填零或正整数。</p>
+      <div class="problem-points-distribute">
+        <label for="pfPointTarget">指定总分</label>
+        <input class="input mono" type="text" id="pfPointTarget" inputmode="numeric" pattern="[0-9]+" placeholder="例如 100">
+        <button class="btn btn-sm" type="button" id="pfDistributePoints" onclick="V.pfDistributePoints()">平均分配</button>
+      </div>
+      <div class="problem-point-fields" id="pfPointFields">${entries.map(({ index, value }) => `
+        <div class="problem-point-field">
+          <label for="pfPoint${index}">${name} ${index + 1}</label>
+          <input class="input mono" type="text" id="pfPoint${index}" data-case-index="${index}"
+            inputmode="numeric" pattern="[0-9]+" required value="${A.esc(value)}"
+            aria-invalid="${!validProblemPoints(value)}" oninput="V.pfSetPoints(this)">
+        </div>`).join('')}</div>`;
+  }
+
+  function refreshProblemPoints() {
+    const panel = document.getElementById('pfPoints');
+    const scroll = panel.querySelector('#pfPointFields')?.scrollTop || 0;
+    panel.innerHTML = problemPointsHtml(V.pf);
+    const fields = panel.querySelector('#pfPointFields');
+    if (fields) fields.scrollTop = scroll;
+  }
+
+  function storeProblemPoints(form, entries) {
+    const byBlank = form.templated && form.score_mode === 'blanks';
+    for (const { index, value } of entries) {
+      if (byBlank) form.blank_points[index] = value;
+      else form.testcases[index].points = value;
+    }
+  }
+
+  V.pfSetPoints = function (input) {
+    const entries = problemPointEntries(V.pf);
+    const index = Number(input.dataset.caseIndex);
+    const entry = entries.find((row) => row.index === index);
+    entry.value = input.value;
+    storeProblemPoints(V.pf, entries);
+    input.setAttribute('aria-invalid', String(!validProblemPoints(input.value)));
+    document.getElementById('pfPointTotal').textContent = problemPointTotal(entries);
+  };
+
+  V.pfDistributePoints = function () {
+    const input = document.getElementById('pfPointTarget');
+    if (!validProblemPoints(input.value)) {
+      input.focus();
+      return A.toast('总分必须是非负整数', 'err');
+    }
+    const f = V.pf;
+    const entries = problemPointEntries(f);
+    const points = distributeProblemPoints(entries.length, BigInt(input.value));
+    entries.forEach((entry, i) => { entry.value = points[i]; });
+    storeProblemPoints(f, entries);
+    refreshProblemPoints();
+    document.getElementById('pfDistributePoints').focus();
+  };
+
+  V.pfResetPoints = function () {
+    const f = V.pf;
+    if (f.templated && f.score_mode === 'blanks') f.blank_points = [];
+    else f.testcases.forEach((test) => { delete test.points; });
+    refreshProblemPoints();
+    document.getElementById('pfResetPoints').focus();
+  };
 
   V.problemFormHtml = function () {
     const f = V.pf;
@@ -832,12 +943,13 @@
       ${f.testcases.map((t, i) => `<div style="display:grid;grid-template-columns:34px 1fr 1fr 34px;gap:8px;margin-bottom:8px;align-items:start">
         <div class="mono small muted" style="padding-top:8px">#${i + 1}</div>
         <textarea class="textarea" rows="2" placeholder="输入数据"
-          oninput="V.pf.testcases[${i}].input=this.value">${A.esc(t.input)}</textarea>
+          oninput="V.pfSetCase(${i},'input',this.value)">${A.esc(t.input)}</textarea>
         <textarea class="textarea" rows="2" placeholder="期望输出"
-          oninput="V.pf.testcases[${i}].output=this.value">${A.esc(t.output)}</textarea>
+          oninput="V.pfSetCase(${i},'output',this.value)">${A.esc(t.output)}</textarea>
         <button class="btn btn-sm btn-ghost" style="height:34px;color:var(--red)" onclick="V.pfDelCase(${i})">✕</button>
       </div>`).join('')}
-      </div>`}`;
+      </div>`}
+      <section class="problem-points" id="pfPoints">${problemPointsHtml(f)}</section>`;
   };
 
   V.pfChangeTags = function (tag, index) {
@@ -885,8 +997,17 @@
   V.pfAddCase = function () { V.pf.testcases.push({ input: '', output: '' }); V.refreshPf(); };
   V.pfDelCase = function (i) { V.pf.testcases.splice(i, 1); if (!V.pf.testcases.length) V.pf.testcases.push({ input: '', output: '' }); V.refreshPf(); };
 
+  V.pfSetCase = function (i, field, value) {
+    const test = V.pf.testcases[i];
+    const wasEntered = caseEntered(test);
+    test[field] = value;
+    if (wasEntered !== caseEntered(test)) refreshProblemPoints();
+  };
+
+  function caseEntered(test) { return Boolean(test.id || test.imported || test.input || test.output); }
+
   function enteredCases(cases) {
-    return cases.filter((t) => t.id || t.imported || t.input || t.output);
+    return cases.filter(caseEntered);
   }
 
   V.pfLoadCases = async function (file) {
@@ -909,6 +1030,7 @@
         form.templated = true;
         form.score_mode = 'blanks';
         form.blank_keys = r.blank_keys;
+        if (form.blank_points.length > r.blank_keys.length) form.blank_points.length = r.blank_keys.length;
         V.refreshPf();
         return A.toast(`已载入 ${r.blank_keys.length} 个填空的答案`);
       }
@@ -927,8 +1049,11 @@
     const body = document.querySelector('.modal-body');
     if (!body) return;
     const scroll = body.scrollTop;
+    const pointScroll = body.querySelector('#pfPointFields')?.scrollTop || 0;
     body.innerHTML = V.problemFormHtml();
     body.scrollTop = scroll;
+    const pointFields = body.querySelector('#pfPointFields');
+    if (pointFields) pointFields.scrollTop = pointScroll;
   };
 
   V.saveProblem = async function () {
@@ -943,8 +1068,16 @@
     if (scoreMode === 'tests' && !cases.length) return A.toast('至少需要一个测试点', 'err');
     if (scoreMode === 'tests' && !f.id && !f.reference_code) return A.toast('请导入含标程 main.py 的测试数据包', 'err');
     if (scoreMode === 'blanks' && !f.blank_keys.length) return A.toast('请导入填空答案包', 'err');
-    const { templated, ...problem } = f;
-    const payload = { ...problem, code_template: templated ? f.code_template : '', score_mode: scoreMode, testcases: cases };
+    const entries = problemPointEntries(f);
+    const invalid = entries.find(({ value }) => !validProblemPoints(value));
+    if (invalid) {
+      document.getElementById('pfPoint' + invalid.index).focus();
+      return A.toast('分值必须是非负整数', 'err');
+    }
+    const casePoints = entries.some(({ custom }) => custom) ? entries.map(({ value }) => BigInt(value).toString()) : [];
+    const { templated, blank_points, ...problem } = f;
+    const payload = { ...problem, code_template: templated ? f.code_template : '', score_mode: scoreMode,
+      testcases: cases, case_points: casePoints };
     const button = document.getElementById('pfSaveBtn');
     checkingProblemForms.add(f);
     button.disabled = true;
@@ -2076,6 +2209,12 @@
     renderPicked();
   }
 
+  const contestKindRules = {
+    acm: '按通过题数排名。同题通过前的错误提交每次增加 20 分钟罚时，题数相同则罚时少者优先。',
+    ioi: '每道题保留最高得分，按各题分数之和排名，无罚时。',
+    oi: '每道题取最后一次有效评测的得分，按各题分数之和排名，无罚时。',
+  };
+
   V.adminNewContest = function () {
     const now = new Date();
     const fmt = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -2098,18 +2237,18 @@
     try { options = await A.get('/api/admin/activity-options'); }
     catch (e) { return A.toast(e.message, 'err'); }
     if (V.cf !== f) return;
-    A.modal({
+    const modal = A.modal({
       title: f.id ? '编辑竞赛' : '创建竞赛',
       size: 'lg',
       body: `
         <div class="form-grid">
           <div class="field"><label class="label">标题 <span class="req">*</span></label>
             <input class="input" id="cTitle" value="${A.esc(f.title)}" oninput="V.cf.title=this.value"></div>
-          <div class="field"><label class="label">赛制</label>
-            <select class="select" onchange="V.cf.kind=this.value">
-              <option value="acm" ${f.kind === 'acm' ? 'selected' : ''}>ACM（按题数 + 罚时）</option>
-              <option value="ioi" ${f.kind === 'ioi' ? 'selected' : ''}>IOI（按测试点总分）</option>
-            </select></div>
+          <div class="field"><label class="label" for="contestKind">赛制</label>
+            <select class="select" id="contestKind" aria-describedby="contestKindRule">
+              ${Object.keys(contestKindRules).map(kind => `<option value="${kind}" ${f.kind === kind ? 'selected' : ''}>${kind.toUpperCase()}</option>`).join('')}
+            </select>
+            <div class="hint" id="contestKindRule">${contestKindRules[f.kind] || contestKindRules.acm}</div></div>
         </div>
         <div class="form-grid">
           <div class="field"><label class="label">开始时间 <span class="req">*</span></label>
@@ -2129,6 +2268,10 @@
         ${activityPicker('contest-problems', '选择题目', '搜索题号、标题或标签', true)}`,
       footer: `<button class="btn" onclick="App.closeModal()">取消</button>
         <button class="btn btn-primary" onclick="V.saveContest()">保存</button>`,
+    });
+    modal.querySelector('#contestKind').addEventListener('change', (event) => {
+      f.kind = event.currentTarget.value;
+      modal.querySelector('#contestKindRule').textContent = contestKindRules[f.kind];
     });
     mountActivityPicker('contest-problems', options.problems, options.recent_problems, f.problem_ids,
       { ordered: true, contest: true, limit: 26 });

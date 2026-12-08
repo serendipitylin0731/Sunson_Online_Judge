@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path, PurePosixPath
 
-from . import code_template, db, judge, plagiarism, problem_import, xlsx
+from . import code_template, db, judge, plagiarism, problem_import, scoring, xlsx
 
 ROUTES = []
 
@@ -136,7 +136,7 @@ def check_problem_access(conn, p, user):
 
 def discussion_unlocked(conn, pid, user):
     return bool(user and (user['role'] == 'admin' or conn.execute(
-        "SELECT 1 FROM submissions WHERE user_id=? AND problem_id=? AND status='AC' AND score=100 LIMIT 1",
+        "SELECT 1 FROM submissions WHERE user_id=? AND problem_id=? AND status='AC' LIMIT 1",
         (user['id'], pid)).fetchone()))
 
 
@@ -145,7 +145,7 @@ def check_discussion_access(conn, pid, user):
         problem = db.one(conn.execute('SELECT id,visible,contest_only FROM problems WHERE id=?', (pid,)))
         need(problem, '题目不存在', 404)
         check_problem_access(conn, problem, user)
-        need(discussion_unlocked(conn, pid, user), '本题满分后可查看题解和讨论', 403)
+        need(discussion_unlocked(conn, pid, user), '通过本题后可查看题解和讨论', 403)
 
 
 def problem_card(p, status_map=None):
@@ -157,6 +157,13 @@ def problem_card(p, status_map=None):
         'has_code_template': bool(p.get('code_template')),
         'my_status': (status_map or {}).get(p['id'], ''),
     }
+
+
+def _problem_max_points(conn, problem):
+    return sum(_problem_weights(conn, problem))
+
+
+_SUBMISSION_SCORE_TEXT = "COALESCE(NULLIF(s.score_exact,''),CAST(s.score AS TEXT))"
 
 
 # ---------------------------------------------------------------- 班级辅助
@@ -305,6 +312,8 @@ def _judge_sample_run(run_id, code, samples, time_limit, memory_limit):
         status, message = 'SE', '样例评测系统异常，请联系管理员'
     message = message[:1200]
     for case in cases:
+        case.pop('score', None)
+        case.pop('max_score', None)
         if case['status'] == 'SE':
             case['message'] = '样例评测系统异常，请联系管理员'
     # 编译失败或评测环境故障会中断 judge，其他样例仍给出明确结果。
@@ -312,6 +321,14 @@ def _judge_sample_run(run_id, code, samples, time_limit, memory_limit):
     cases.extend({'case': i, 'status': unfinished_status, 'time': 0, 'message': message}
                  for i in range(len(cases) + 1, len(samples) + 1))
     _finish_sample_run(run_id, status, cases, message)
+
+
+def _problem_weights(conn, problem):
+    if problem['score_mode'] == 'blanks':
+        item_count = len(jl(problem['blank_keys'], []))
+    else:
+        item_count = conn.execute('SELECT COUNT(*) FROM testcases WHERE problem_id=?', (problem['id'],)).fetchone()[0]
+    return scoring.resolve_case_points(problem['case_points'], item_count)
 
 
 def judge_one(sid):
@@ -329,25 +346,29 @@ def judge_one(sid):
         with db.get_conn() as conn:
             conn.execute("UPDATE submissions SET status='SE', message=? WHERE id=?", ('题目已被删除', sid))
         return
-    if s['blank_response']:
-        if p['score_mode'] != 'blanks' or s['template_version'] != code_template.version(p['code_template'], 'blanks'):
+    keys = jl(p['blank_keys'], [])
+    weights = scoring.resolve_case_points(p['case_points'], len(keys) if p['score_mode'] == 'blanks' else len(tcs))
+    if s['blank_response'] or p['score_mode'] == 'blanks':
+        if (not s['blank_response'] or p['score_mode'] != 'blanks'
+                or s['template_version'] != code_template.version(p['code_template'], 'blanks')):
             status, score, tused, detail, msg = 'SE', 0, 0, [], '题目的填空模板已修改，请重新提交'
         else:
             status, score, tused, detail, msg = judge.grade_blanks(
-                jl(s['blank_response'], []), jl(p['blank_keys'], []))
+                jl(s['blank_response'], []), keys, case_points=weights)
     elif not tcs:
-        with db.get_conn() as conn:
-            conn.execute("UPDATE submissions SET status='SE', message=? WHERE id=?",
-                         ('该题目还没有测试数据，请联系管理员', sid))
-        return
+        status, score, tused, detail, msg = 'SE', 0, 0, [], '该题目还没有测试数据，请联系管理员'
     else:
         status, score, tused, detail, msg = judge.judge(
-            s['code'], tcs, p['time_limit'], p['memory_limit'], python=judge_interpreter())
+            s['code'], tcs, p['time_limit'], p['memory_limit'], python=judge_interpreter(),
+            case_points=weights)
 
+    stored_score, exact_score = scoring.split_points(score)
     with db.get_conn() as conn:
         conn.execute(
-            "UPDATE submissions SET status=?, score=?, time_used=?, detail=?, message=?, judged_at=? WHERE id=?",
-            (status, score, tused, json.dumps(detail, ensure_ascii=False), msg, db.now_str(), sid))
+            'UPDATE submissions SET status=?,score=?,score_exact=?,max_score=?,time_used=?,detail=?,message=?,'
+            'judged_at=? WHERE id=?',
+            (status, stored_score, exact_score, scoring.points_text(sum(weights)), tused,
+             json.dumps(detail, ensure_ascii=False), msg, db.now_str(), sid))
         if status == 'AC':
             award_for_submission(conn, s)
 
@@ -783,6 +804,7 @@ def api_problem_detail(req):
             'samples': jl(p['samples'], []), 'hint': p['hint'], 'source': p['source'],
             'time_limit': p['time_limit'], 'memory_limit': p['memory_limit'],
             'submit_count': submit_count, 'ac_count': ac_users, 'testcase_count': tc_count,
+            'max_score': scoring.wire_points(sum(scoring.resolve_case_points(p['case_points'], tc_count))),
             'score_mode': p['score_mode'],
             'post_count': post_count if unlocked else 0, 'solution_count': solution_count if unlocked else 0,
             'discussion_unlocked': unlocked,
@@ -792,9 +814,13 @@ def api_problem_detail(req):
         }
         if req.user:
             r = db.one(conn.execute(
-                "SELECT status,score,time_used,id FROM submissions WHERE user_id=? AND problem_id=? "
-                "ORDER BY (status='AC') DESC, score DESC, id ASC LIMIT 1",
+                'SELECT status,score,score_exact,max_score,time_used,id FROM submissions s WHERE user_id=? AND problem_id=? '
+                f"ORDER BY (status='AC') DESC,length({_SUBMISSION_SCORE_TEXT}) DESC, {_SUBMISSION_SCORE_TEXT} DESC,id ASC LIMIT 1",
                 (req.user['id'], pid)))
+            if r:
+                r['score'] = scoring.wire_points(scoring.submission_points(r))
+                r['max_score'] = scoring.wire_points(scoring.parse_points(r['max_score']))
+                r.pop('score_exact')
             data['my_best'] = r
             data['my_attempts'] = db.one(conn.execute(
                 'SELECT COUNT(*) c FROM submissions WHERE user_id=? AND problem_id=?',
@@ -907,18 +933,25 @@ def api_submit(req):
         if template and p['score_mode'] == 'blanks':
             blank_response = json.dumps(b['answers'], ensure_ascii=False)
             template_version = b['template_version']
+        weights = _problem_weights(conn, p)
+        max_score = scoring.points_text(sum(weights))
         now = db.now_str()
         message = code_template.blank_semicolon_message(violations) if violations else ''
         detail = [{'case': i, 'status': 'VOID', 'time': 0, 'message': '单行填空不得包含分号'}
                   for i in violations]
+        if p['score_mode'] == 'blanks':
+            for case in detail:
+                case.update(score=0, max_score=scoring.wire_points(weights[case['case'] - 1]))
         cur = conn.execute(
             'INSERT INTO submissions(user_id,problem_id,contest_id,assignment_id,lang,code,status,created_at,'
-            'blank_response,template_version,detail,message,judged_at) '
-            "SELECT ?,?,?,?,'python3',?,?,?,?,?,?,?,? WHERE EXISTS "
-            '(SELECT 1 FROM problems WHERE id=? AND code_template=? AND score_mode=?)',
+            'blank_response,template_version,detail,message,judged_at,max_score) '
+            "SELECT ?,?,?,?,'python3',?,?,?,?,?,?,?,?,? WHERE EXISTS "
+            '(SELECT 1 FROM problems p WHERE p.id=? AND p.code_template=? AND p.score_mode=? AND p.case_points=? '
+            "AND ((p.score_mode='blanks' AND p.blank_keys=?) OR (p.score_mode='tests' AND "
+            '(SELECT COUNT(*) FROM testcases t WHERE t.problem_id=p.id)=?)))',
             (req.user['id'], pid, cid, aid, code, 'VOID' if violations else 'PD', now,
              blank_response, template_version, json.dumps(detail, ensure_ascii=False), message, now if violations else None,
-             pid, template, p['score_mode']))
+             max_score, pid, template, p['score_mode'], p['case_points'], p['blank_keys'], len(weights)))
         need(cur.rowcount == 1, '题目已更新，请刷新题目后再提交', 409)
         sid = cur.lastrowid
     if violations:
@@ -978,13 +1011,17 @@ def api_submissions(req):
         total = db.one(conn.execute(
             'SELECT COUNT(*) c FROM submissions s JOIN users u ON u.id=s.user_id ' + sql_where, params))['c']
         items = db.rows(conn.execute(
-            'SELECT s.id,s.user_id,s.problem_id,s.contest_id,s.assignment_id,s.status,s.score,'
+            'SELECT s.id,s.user_id,s.problem_id,s.contest_id,s.assignment_id,s.status,s.score,s.score_exact,s.max_score,'
             f's.time_used,s.created_at, {name} AS display_name, {_visible_login_id(is_admin)} AS username, '
             "COALESCE(p.title, 'P' || s.problem_id || '（题目已删除）') AS problem_title, "
             'p.difficulty, c.title AS contest_title '
             'FROM submissions s JOIN users u ON u.id=s.user_id '
             'LEFT JOIN problems p ON p.id=s.problem_id LEFT JOIN contests c ON c.id=s.contest_id '
             + sql_where + ' ORDER BY s.id DESC LIMIT ? OFFSET ?', params + [size, (page - 1) * size]))
+        for item in items:
+            item['score'] = scoring.wire_points(scoring.submission_points(item))
+            item['max_score'] = scoring.wire_points(scoring.parse_points(item['max_score']))
+            item.pop('score_exact')
         return {'total': total, 'page': page, 'page_size': size, 'items': items, 'scope': scope}
 
 
@@ -1004,7 +1041,8 @@ def api_submission_detail(req):
         is_owner = req.user and req.user['id'] == s['user_id']
         detail = jl(s['detail'], [])
         data = {
-            'id': s['id'], 'status': s['status'], 'score': s['score'],
+            'id': s['id'], 'status': s['status'], 'score': scoring.wire_points(scoring.submission_points(s)),
+            'max_score': scoring.wire_points(scoring.parse_points(s['max_score'])),
             'time_used': s['time_used'], 'created_at': s['created_at'],
             'judged_at': s['judged_at'], 'message': s['message'],
             'problem_id': s['problem_id'], 'problem_title': s['problem_title'],
@@ -1035,10 +1073,15 @@ def api_submission_detail(req):
 def api_rejudge(req):
     sid = int(req.params[0])
     with db.get_conn() as conn:
-        submission = db.one(conn.execute('SELECT status FROM submissions WHERE id=?', (sid,)))
+        conn.execute('BEGIN IMMEDIATE')
+        submission = db.one(conn.execute('SELECT status,problem_id,max_score FROM submissions WHERE id=?', (sid,)))
         need(submission, '记录不存在', 404)
         need(submission['status'] != 'VOID', '作废的提交不能重新评测', 409)
-        conn.execute("UPDATE submissions SET status='PD', score=0, detail='[]', message='' WHERE id=?", (sid,))
+        problem = db.one(conn.execute('SELECT id,score_mode,case_points,blank_keys FROM problems WHERE id=?',
+                                      (submission['problem_id'],)))
+        max_score = scoring.points_text(sum(_problem_weights(conn, problem))) if problem else submission['max_score']
+        conn.execute("UPDATE submissions SET status='PD',score=0,score_exact='',max_score=?,detail='[]',message='' "
+                     'WHERE id=?', (max_score, sid))
     enqueue(sid)
     return {'ok': True}
 
@@ -1080,6 +1123,28 @@ def api_contests(req):
         return [contest_brief(conn, c, req.user) for c in cs]
 
 
+_CONTEST_UNSCORED = {'PD', 'JD', 'VOID'}
+_CONTEST_RULES = {
+    'acm': 'ACM（通过题数优先，题数相同按罚时排序）',
+    'ioi': 'IOI（每题取最高得分，按总分排序）',
+    'oi': 'OI（每题取最后一次有效评测的得分，按总分排序，无罚时）',
+}
+
+
+def _contest_result(submission):
+    return {'status': submission['status'], 'score': scoring.submission_points(submission),
+            'max_score': scoring.parse_points(submission['max_score'])}
+
+
+def _choose_contest_result(kind, current, submission):
+    result = _contest_result(submission)
+    if kind == 'oi' or current is None:
+        return result
+    if (result['score'], result['status'] == 'AC') > (current['score'], current['status'] == 'AC'):
+        return result
+    return current
+
+
 @route('GET', r'/api/contests/(\d+)', auth='user')
 def api_contest_detail(req):
     cid = int(req.params[0])
@@ -1095,23 +1160,37 @@ def api_contest_detail(req):
         is_admin = req.user and req.user['role'] == 'admin'
         started = c['start_at'] <= db.now_str()
         probs = db.rows(conn.execute(
-                'SELECT cp.alias, cp.problem_id, p.title, p.difficulty '
-                'FROM contest_problems cp JOIN problems p ON p.id=cp.problem_id '
-                'WHERE cp.contest_id=? ORDER BY cp.id', (cid,)))
+            'SELECT cp.alias, cp.problem_id, p.id, p.title, p.difficulty, '
+            'p.score_mode, p.blank_keys, p.case_points '
+            'FROM contest_problems cp JOIN problems p ON p.id=cp.problem_id '
+            'WHERE cp.contest_id=? ORDER BY cp.id', (cid,)))
         my_map = {}
+        unscored = {}
         if req.user:
             for r in conn.execute(
-                    'SELECT problem_id,status,score FROM submissions WHERE user_id=? AND contest_id=?',
+                    'SELECT problem_id,status,score,score_exact,max_score FROM submissions '
+                    'WHERE user_id=? AND contest_id=? ORDER BY id',
                     (req.user['id'], cid)):
-                cur = my_map.get(r['problem_id'])
-                if cur is None or (cur['status'] != 'AC' and r['status'] == 'AC'):
-                    my_map[r['problem_id']] = {'status': r['status'], 'score': r['score']}
+                pid = r['problem_id']
+                cur = my_map.get(pid)
+                if c['kind'] == 'acm':
+                    if cur is None or (cur['status'] != 'AC' and r['status'] == 'AC'):
+                        my_map[pid] = _contest_result(r)
+                elif r['status'] in _CONTEST_UNSCORED:
+                    unscored[pid] = _contest_result(r)
+                else:
+                    my_map[pid] = _choose_contest_result(c['kind'], cur, r)
+        show_problems = started or is_admin
         plist = []
         for p in probs:
+            result = my_map.get(p['problem_id']) or unscored.get(p['problem_id'])
+            my = ({'status': result['status'], 'score': scoring.wire_points(result['score']),
+                   'max_score': scoring.wire_points(result['max_score'])} if result else None)
             item = {'alias': p['alias'], 'problem_id': p['problem_id'],
                     'difficulty': p['difficulty'],
-                    'title': p['title'] if (started or is_admin) else '？？？',
-                    'my': my_map.get(p['problem_id'])}
+                    'title': p['title'] if show_problems else '？？？', 'my': my}
+            if show_problems and c['kind'] != 'acm':
+                item['max_score'] = scoring.wire_points(_problem_max_points(conn, p))
             plist.append(item)
         data['problems'] = plist
         data['started'] = started
@@ -1129,17 +1208,19 @@ def compute_standings(conn, c, *, is_admin=False):
         f'SELECT s.*, {_visible_name(is_admin)} AS display_name, {_visible_login_id(is_admin)} AS username '
         'FROM submissions s JOIN users u ON u.id=s.user_id '
         "WHERE s.contest_id=? AND s.status NOT IN ('PD','JD','VOID') ORDER BY s.id", (c['id'],)))
-    start_ts = _ts(c['start_at'])
+    kind = c['kind']
+    start_ts = _ts(c['start_at']) if kind == 'acm' else None
     board = {}
-    first_blood = {}
     for s in subs:
+        pid = s['problem_id']
+        if kind != 'acm' and pid not in alias_of:
+            continue
         uid = s['user_id']
         b = board.setdefault(uid, {'user': {'id': uid, 'display_name': s['display_name'],
                                             'username': s['username']},
                                    'solved': 0, 'penalty': 0, 'score': 0,
                                    'attempts': {}, 'ac': set(), 'best': {}})
-        pid = s['problem_id']
-        if c['kind'] == 'acm':
+        if kind == 'acm':
             if pid in b['ac']:
                 continue
             if s['status'] == 'AC':
@@ -1147,33 +1228,41 @@ def compute_standings(conn, c, *, is_admin=False):
                 b['solved'] += 1
                 mins = max(0, int((_ts(s['created_at']) - start_ts) / 60))
                 b['penalty'] += mins + 20 * b['attempts'].get(pid, 0)
-                first_blood.setdefault(pid, s['display_name'])
             else:
                 b['attempts'][pid] = b['attempts'].get(pid, 0) + 1
         else:
+            b['best'][pid] = _choose_contest_result(kind, b['best'].get(pid), s)
             if s['status'] == 'AC':
-                b['best'][pid] = 100
-            else:
-                b['best'][pid] = max(b['best'].get(pid, 0), s['score'])
+                b['ac'].add(pid)
     out = []
-    for uid, b in board.items():
-        if c['kind'] == 'acm':
+    for b in board.values():
+        if kind == 'acm':
             b['score'] = b['solved']
+            b['problems'] = {alias: {
+                'status': 'AC' if pid in b['ac'] else ('WA' if b['attempts'].get(pid) else ''),
+            } for pid, alias in alias_of.items()}
         else:
-            b['score'] = sum(b['best'].values())
-            b['solved'] = sum(1 for v in b['best'].values() if v == 100)
-        b['problems'] = {alias_of.get(pid, '?'): {
-            'status': ('AC' if pid in b['ac'] else ('WA' if b['attempts'].get(pid) else ''))
-            if c['kind'] == 'acm' else b['best'].get(pid, 0),
-        } for pid in alias_of}
+            b['score'] = sum(result['score'] for result in b['best'].values())
+            accepted = ({pid for pid, result in b['best'].items() if result['status'] == 'AC'}
+                        if kind == 'oi' else b['ac'])
+            b['solved'] = len(accepted)
+            b['problems'] = {}
+            for pid, alias in alias_of.items():
+                result = b['best'].get(pid)
+                b['problems'][alias] = {
+                    'status': scoring.wire_points(result['score']) if result else 0,
+                    'verdict': result['status'] if result else '',
+                    'accepted': pid in accepted,
+                }
         del b['attempts'], b['ac'], b['best']
         out.append(b)
-    if c['kind'] == 'acm':
+    if kind == 'acm':
         out.sort(key=lambda x: (-x['solved'], x['penalty'], x['user']['id']))
     else:
         out.sort(key=lambda x: (-x['score'], x['user']['id']))
     for i, b in enumerate(out):
         b['rank'] = i + 1
+        b['score'] = scoring.wire_points(b['score'])
     return out
 
 
@@ -1249,11 +1338,11 @@ def api_assignment_detail(req):
         mine = {}
         if req.user:
             for r in conn.execute(
-                    'SELECT problem_id,status,score FROM submissions WHERE user_id=? AND assignment_id=?',
+                    'SELECT problem_id,status,score,score_exact FROM submissions WHERE user_id=? AND assignment_id=?',
                     (req.user['id'], aid)):
                 cur = mine.get(r['problem_id'])
                 if cur is None or (cur['status'] != 'AC' and r['status'] == 'AC'):
-                    mine[r['problem_id']] = {'status': r['status'], 'score': r['score']}
+                    mine[r['problem_id']] = {'status': r['status'], 'score': scoring.wire_points(scoring.submission_points(r))}
         data['problems'] = [dict(p, my=mine.get(p['problem_id'])) for p in probs]
         cids = data['class_ids']
         audience = "u.status='active' AND u.role='user'"
@@ -1458,7 +1547,7 @@ def api_posts(req):
         access, access_params = '', []
         if req.user['role'] != 'admin':
             access = (" AND (p.problem_id=0 OR (EXISTS (SELECT 1 FROM submissions s "
-                      "WHERE s.problem_id=p.problem_id AND s.user_id=? AND s.status='AC' AND s.score=100) "
+                      "WHERE s.problem_id=p.problem_id AND s.user_id=? AND s.status='AC') "
                       "AND EXISTS (SELECT 1 FROM problems pr WHERE pr.id=p.problem_id AND pr.visible=1 "
                       "AND (pr.contest_only=0 OR EXISTS (SELECT 1 FROM contest_problems cp "
                       "JOIN contests c ON c.id=cp.contest_id WHERE cp.problem_id=pr.id AND c.start_at<=?)))))")
@@ -1791,6 +1880,13 @@ def api_admin_overview(req):
 
 
 # ---------- 题目
+def _admin_case_points(problem, cases, blank_keys):
+    stored = jl(problem['case_points'], [])
+    count = len(blank_keys) if problem['score_mode'] == 'blanks' else len(cases)
+    return {'case_points': [scoring.wire_points(value) for value in scoring.resolve_case_points(stored, count)],
+            'case_points_custom': bool(stored)}
+
+
 @route('GET', r'/api/admin/problems/(\d+)', auth='admin')
 def api_admin_problem_get(req):
     pid = int(req.params[0])
@@ -1802,6 +1898,7 @@ def api_admin_problem_get(req):
         p['blank_keys'] = jl(p['blank_keys'], [])
         p['testcases'] = db.rows(conn.execute(
             'SELECT id,input,output FROM testcases WHERE problem_id=? ORDER BY ordinal,id', (pid,)))
+        p.update(_admin_case_points(p, p['testcases'], p['blank_keys']))
         return p
 
 
@@ -1875,12 +1972,12 @@ def _verify_problem_tests(metadata, cases):
 def _insert_problem(conn, d, tcs, user_id):
     cur = conn.execute(
         'INSERT INTO problems(title,difficulty,tags,description,input_desc,output_desc,samples,hint,'
-        'source,time_limit,memory_limit,visible,contest_only,code_template,score_mode,blank_keys,reference_code,created_by,created_at) '
-        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'source,time_limit,memory_limit,visible,contest_only,code_template,score_mode,blank_keys,case_points,'
+        'reference_code,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         (d['title'], d['difficulty'], d['tags'], d['description'], d['input_desc'],
          d['output_desc'], d['samples'], d['hint'], d['source'], d['time_limit'],
          d['memory_limit'], d['visible'], d['contest_only'], d['code_template'],
-         d['score_mode'], d['blank_keys'], d['reference_code'], user_id, db.now_str()))
+         d['score_mode'], d['blank_keys'], d['case_points'], d['reference_code'], user_id, db.now_str()))
     pid = cur.lastrowid
     db.register_problem_tags(conn, jl(d['tags'], []))
     conn.executemany('INSERT INTO testcases(problem_id,input,output,ordinal) VALUES(?,?,?,?)',
@@ -1893,7 +1990,8 @@ def api_admin_problem_create(req):
     d, tcs = _problem_payload(req.body)
     _verify_problem_tests(d, tcs)
     with db.get_conn() as conn:
-        return {'id': _insert_problem(conn, d, tcs, req.user['id'])}
+        return {'id': _insert_problem(conn, d, tcs, req.user['id']),
+                **_admin_case_points(d, tcs, jl(d['blank_keys'], []))}
 
 
 def _problem_edit_snapshot(conn, pid):
@@ -1909,9 +2007,14 @@ def api_admin_problem_update(req):
     with db.get_conn() as conn:
         conn.execute('BEGIN')
         current, old_cases = _problem_edit_snapshot(conn, pid)
-    payload = {**current, 'blank_keys': jl(current['blank_keys'], []),
+    payload = {**current, 'blank_keys': jl(current['blank_keys'], []), 'case_points': [],
                'samples': jl(current['samples'], []), 'tags': jl(current['tags'], []),
                'testcases': old_cases, **req.body}
+    if 'case_points' not in req.body and payload['score_mode'] == current['score_mode']:
+        stored = jl(current['case_points'], [])
+        items = payload['blank_keys'] if payload['score_mode'] == 'blanks' else payload['testcases']
+        if isinstance(stored, list) and isinstance(items, list) and len(stored) == len(items):
+            payload['case_points'] = stored
     d, tcs = _problem_payload(payload)
     changed_tests = tcs != old_cases
     changed_reference = d['reference_code'] != current['reference_code']
@@ -1925,18 +2028,18 @@ def api_admin_problem_update(req):
         conn.execute(
             'UPDATE problems SET title=?,difficulty=?,tags=?,description=?,input_desc=?,output_desc=?,'
             'samples=?,hint=?,source=?,time_limit=?,memory_limit=?,visible=?,contest_only=?,'
-            'code_template=?,score_mode=?,blank_keys=?,reference_code=? WHERE id=?',
+            'code_template=?,score_mode=?,blank_keys=?,case_points=?,reference_code=? WHERE id=?',
             (d['title'], d['difficulty'], d['tags'], d['description'], d['input_desc'],
              d['output_desc'], d['samples'], d['hint'], d['source'], d['time_limit'],
              d['memory_limit'], d['visible'], d['contest_only'],
-             d['code_template'], d['score_mode'], d['blank_keys'], d['reference_code'], pid))
+             d['code_template'], d['score_mode'], d['blank_keys'], d['case_points'], d['reference_code'], pid))
         db.register_problem_tags(conn, jl(d['tags'], []))
         if changed_tests:
             conn.execute('DELETE FROM testcases WHERE problem_id=?', (pid,))
             for i, t in enumerate(tcs):
                 conn.execute('INSERT INTO testcases(problem_id,input,output,ordinal) VALUES(?,?,?,?)',
                              (pid, t['input'], t['output'], i))
-        return {'id': pid}
+        return {'id': pid, **_admin_case_points(d, tcs, jl(d['blank_keys'], []))}
 
 
 @route('DELETE', r'/api/admin/problems/(\d+)', auth='admin')
@@ -2465,9 +2568,10 @@ def _contest_payload(b):
     start = _contest_datetime(b.get('start_at'), '开始时间')
     end = _contest_datetime(b.get('end_at'), '结束时间')
     need(start < end, '结束时间必须晚于开始时间')
+    kind = b.get('kind')
     return {'title': title, 'description': b.get('description') or '',
             'start_at': start, 'end_at': end,
-            'kind': 'ioi' if b.get('kind') == 'ioi' else 'acm',
+            'kind': kind if kind in ('acm', 'ioi', 'oi') else 'acm',
             'password': b.get('password') or '',
             'visible': 1 if b.get('visible', True) else 0}
 
@@ -2732,11 +2836,11 @@ def api_admin_plagiarism(req):
         p = db.one(conn.execute('SELECT id,title,difficulty FROM problems WHERE id=?', (pid,)))
         need(p, '题目不存在', 404)
         subs = db.rows(conn.execute(
-            'SELECT s.id,s.user_id,s.status,s.score,s.time_used,s.created_at,s.code, '
+            'SELECT s.id,s.user_id,s.status,s.score,s.score_exact,s.time_used,s.created_at,s.code, '
             f'{_visible_name(True)} AS display_name,{_visible_login_id(True)} AS username '
             'FROM submissions s JOIN users u ON u.id=s.user_id '
             "WHERE s.problem_id=? AND s.status NOT IN ('PD','JD') "
-            "ORDER BY (s.status='AC') DESC, s.score DESC, s.id DESC", (pid,)))
+            f"ORDER BY (s.status='AC') DESC,length({_SUBMISSION_SCORE_TEXT}) DESC, {_SUBMISSION_SCORE_TEXT} DESC,s.id DESC", (pid,)))
         chosen, seen = [], set()
         for s in subs:
             if s['user_id'] in seen:
@@ -2803,7 +2907,7 @@ def api_admin_plagiarism(req):
 def _plag_side(s):
     return {'submission_id': s['id'], 'user_id': s['user_id'],
             'display_name': s['display_name'], 'username': s['username'],
-            'status': s['status'], 'score': s['score'], 'created_at': s['created_at'],
+            'status': s['status'], 'score': scoring.wire_points(scoring.submission_points(s)), 'created_at': s['created_at'],
             'code_len': len(s['code'] or ''), 'code_lines': (s['code'] or '').count('\n') + 1}
 
 
@@ -2824,27 +2928,27 @@ def _classes_of_users(conn):
 
 
 def _best_of_user(conn, user_ids, pids):
-    """(user_id, problem_id) -> {'status':..., 'score':..., 'at':...}，AC 优先、分数次之。"""
+    """按用户和题目取成绩，AC 优先，再按实际分值选择。"""
     best = {}
     if not user_ids or not pids:
         return best
     um = ','.join('?' * len(user_ids))
     pm = ','.join('?' * len(pids))
     for r in conn.execute(
-            'SELECT user_id,problem_id,status,score,created_at FROM submissions '
+            'SELECT user_id,problem_id,status,score,score_exact,max_score,created_at FROM submissions '
             'WHERE user_id IN (%s) AND problem_id IN (%s) ORDER BY id' % (um, pm),
             list(user_ids) + list(pids)):
         key = (r['user_id'], r['problem_id'])
         cur = best.get(key)
-        if cur is None:
-            best[key] = {'status': r['status'], 'score': r['score'], 'at': r['created_at']}
-        else:
-            if r['status'] == 'AC' and cur['status'] != 'AC':
-                best[key] = {'status': 'AC', 'score': 100, 'at': r['created_at']}
-            elif r['status'] != 'AC' and cur['status'] != 'AC' and r['score'] > cur['score']:
-                best[key] = {'status': r['status'], 'score': r['score'], 'at': r['created_at']}
-            elif r['status'] == 'AC' and cur['status'] == 'AC':
-                cur['at'] = min(cur['at'], r['created_at'])
+        earned = scoring.submission_points(r)
+        accepted = r['status'] == 'AC'
+        at = r['created_at']
+        if cur and accepted and cur['status'] == 'AC':
+            at = min(at, cur['at'])
+            cur['at'] = at
+        if cur is None or (accepted, earned) > (cur['status'] == 'AC', cur['score']):
+            best[key] = {'status': r['status'], 'score': earned, 'at': at,
+                         'max_score': scoring.parse_points(r['max_score'])}
     return best
 
 
@@ -2861,7 +2965,7 @@ def api_admin_export_grades(req):
             a = db.one(conn.execute('SELECT * FROM assignments WHERE id=?', (aid,)))
             need(a, '作业不存在', 404)
             probs = db.rows(conn.execute(
-                'SELECT ap.problem_id, p.title, p.difficulty FROM assignment_problems ap '
+                'SELECT p.id,p.title,p.score_mode,p.blank_keys,p.case_points FROM assignment_problems ap '
                 'JOIN problems p ON p.id=ap.problem_id WHERE ap.assignment_id=? ORDER BY ap.id', (aid,)))
             cids = [int(x) for x in jl(a.get('class_ids'), []) if str(x).isdigit()]
             sql = (f"SELECT id,{_visible_login_id(True)} AS username,{_visible_name(True)} AS display_name FROM users u "
@@ -2871,31 +2975,33 @@ def api_admin_export_grades(req):
                 sql += ' AND id IN (SELECT user_id FROM class_members WHERE class_id IN (%s))' % ','.join('?' * len(cids))
                 params = cids
             users = db.rows(conn.execute(sql + ' ORDER BY username', params))
-            pids = [p['problem_id'] for p in probs]
-            best = _best_of_user(conn, [u['id'] for u in users], pids)
+            maximums = {p['id']: _problem_max_points(conn, p) for p in probs}
+            best = _best_of_user(conn, [u['id'] for u in users], list(maximums))
             header = ['登录标识', '姓名', '班级'] + ['%d. %s' % (i + 1, p['title'][:24]) for i, p in enumerate(probs)] \
                      + ['完成题数', '总分', '满分', '完成度', '状态', '最后通过']
             rows = [header]
             for u in users:
-                solved, total, last = 0, 0, ''
+                solved, total, full, last = 0, 0, 0, ''
+                attempted = False
                 cells = []
                 for p in probs:
-                    b = best.get((u['id'], p['problem_id']))
+                    b = best.get((u['id'], p['id']))
                     if not b:
                         cells.append('')
+                        full += maximums[p['id']]
                         continue
+                    attempted = True
+                    total += b['score']
+                    full += b['max_score']
+                    cells.append(scoring.sheet_points(b['score']))
                     if b['status'] == 'AC':
                         solved += 1
-                        total += 100
-                        cells.append('✓')
                         last = max(last, b['at'] or '')
-                    else:
-                        total += int(b['score'] or 0)
-                        cells.append(b['score'] if b['score'] else '×')
-                full = 100 * len(probs)
+                complete = bool(probs) and solved == len(probs)
+                percent = (total * 100 + full // 2) // full if full else (100 if complete else 0)
                 rows.append([u['username'], u['display_name'], cmap.get(u['id'], '')] + cells +
-                            [solved, total, full, ('%d%%' % round(total * 100.0 / full)) if full else '0%',
-                             ('已完成' if probs and solved == len(probs) else ('进行中' if solved else '未开始')),
+                            [solved, scoring.sheet_points(total), scoring.sheet_points(full), f'{percent}%',
+                             ('已完成' if complete else ('进行中' if attempted else '未开始')),
                              last])
             title = '作业成绩_%s' % _safe_filename(a['title'])
             return _xlsx_response(xlsx.build_xlsx([
@@ -2907,8 +3013,8 @@ def api_admin_export_grades(req):
                     ['下发对象', '全体学生' if not cids else '、'.join(
                         [r['name'] for r in conn.execute(
                             'SELECT name FROM classes WHERE id IN (%s)' % ','.join('?' * len(cids)), cids)])],
-                    ['成绩口径', '每道题通过（AC）记 100 分，否则取该题最高得分；总分按题目数 ×100 计满分'],
-                    ['✓ / ×', '✓ 表示已通过；× 表示有提交但未通过；空白表示没有提交'],
+                    ['成绩口径', '每题优先取通过的最高实际得分，否则取最高得分。已评测题按该成绩的满分统计，无提交时按当前题目满分。'],
+                    ['题目分数', '空白表示没有提交。是否完成根据评测判定，而非得分。'],
                     ['导出时间', db.now_str()],
                 ], 'widths': [14, 80], 'note_rows': [2, 3, 4, 5, 6]},
             ]), title + '.xlsx')
@@ -2925,27 +3031,31 @@ def api_admin_export_grades(req):
                 'SELECT alias, problem_id, p.title FROM contest_problems cp JOIN problems p ON p.id=cp.problem_id '
                 'WHERE cp.contest_id=? ORDER BY cp.id', (cid,)))
             aliases = [p['alias'] for p in probs]
-            rows = [['排名', '登录标识', '姓名', '班级', '通过题数' if c['kind'] == 'acm' else '总分',
-                     '罚时(分钟)' if c['kind'] == 'acm' else 'AC 题数'] + aliases]
+            is_acm = c['kind'] == 'acm'
+            rows = [['排名', '登录标识', '姓名', '班级', '通过题数' if is_acm else '总分',
+                     '罚时(分钟)' if is_acm else 'AC 题数'] + aliases]
             for r in data:
                 cells = []
                 for a in aliases:
                     cell = (r.get('problems') or {}).get(a) or {}
-                    if c['kind'] == 'acm':
-                        cells.append({'AC': '✓', 'WA': '✗'}.get(cell.get('status'), ''))
+                    value = cell.get('status')
+                    if is_acm:
+                        cells.append({'AC': '✓', 'WA': '✗'}.get(value, ''))
+                    elif value not in (None, ''):
+                        cells.append(scoring.sheet_points(scoring.parse_points(value)))
                     else:
-                        cells.append(cell.get('status') if cell.get('status') not in (None, '') else '')
+                        cells.append('')
+                score = r['solved'] if is_acm else scoring.sheet_points(scoring.parse_points(r['score']))
                 rows.append([r['rank'], r['user']['username'], r['user']['display_name'],
-                             cmap.get(r['user']['id'], ''),
-                             r['solved'] if c['kind'] == 'acm' else r['score'],
-                             r['penalty'] if c['kind'] == 'acm' else r['solved']] + cells)
+                             cmap.get(r['user']['id'], ''), score, r['penalty'] if is_acm else r['solved']] + cells)
             title = '竞赛成绩_%s' % _safe_filename(c['title'])
+            widths = [7, 16, 12, 16, 10 if is_acm else 20, 12] + [7 if is_acm else 20] * len(aliases)
             return _xlsx_response(xlsx.build_xlsx([
-                {'name': '排名', 'rows': rows, 'widths': [7, 16, 12, 16, 10, 12] + [7] * len(aliases)},
+                {'name': '排名', 'rows': rows, 'widths': widths},
                 {'name': '说明', 'rows': [
                     ['项目', '说明'],
                     ['竞赛', c['title']],
-                    ['赛制', 'ACM（按通过题数、罚时排序）' if c['kind'] == 'acm' else 'IOI（按测试点总分排序）'],
+                    ['赛制', _CONTEST_RULES.get(c['kind'], _CONTEST_RULES['ioi'])],
                     ['时间', '%s → %s' % (c['start_at'], c['end_at'])],
                     ['导出时间', db.now_str()],
                 ], 'widths': [12, 80], 'note_rows': [2, 3, 4, 5]},

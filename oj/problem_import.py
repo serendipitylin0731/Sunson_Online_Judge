@@ -14,7 +14,7 @@ from contextlib import ExitStack, contextmanager
 from glob import escape as escape_glob
 from pathlib import Path, PurePosixPath
 
-from . import code_template, db, judge
+from . import code_template, db, judge, scoring
 
 try:
     import rarfile
@@ -98,6 +98,14 @@ def problem_payload(fields):
     _require(isinstance(raw_cases, list) and len(raw_cases) <= MAX_TESTCASES, '每题最多 %d 个测试点' % MAX_TESTCASES)
     _require(all(isinstance(c, dict) for c in raw_cases), '测试点格式不正确')
     cases = [{'input': str(c.get('input', '')), 'output': str(c.get('output', ''))} for c in raw_cases]
+    raw_points = fields.get('case_points', [])
+    item_count = len(keys) if score_mode == 'blanks' else len(cases)
+    _require(isinstance(raw_points, list) and (not raw_points or len(raw_points) == item_count),
+             '分值数量须与填空或测试点数量一致')
+    try:
+        case_points = [scoring.points_text(scoring.parse_points(value)) for value in raw_points]
+    except ValueError:
+        raise ImportProblem('每项分值须为非负整数') from None
     time_limit, memory_limit = problem_limits(fields)
     return {
         'title': title.strip(), 'difficulty': difficulty, 'tags': json.dumps(tags, ensure_ascii=False),
@@ -108,7 +116,7 @@ def problem_payload(fields):
         'visible': 1 if fields.get('visible', True) else 0,
         'contest_only': 1 if fields.get('contest_only') else 0,
         'code_template': template, 'score_mode': score_mode, 'blank_keys': json.dumps(keys, ensure_ascii=False),
-        'reference_code': reference,
+        'reference_code': reference, 'case_points': json.dumps(case_points),
     }, cases
 
 

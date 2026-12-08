@@ -18,7 +18,7 @@ import subprocess
 import traceback
 from contextlib import nullcontext
 
-from . import code_template, judge_limits
+from . import code_template, judge_limits, scoring
 
 MAX_OUTPUT = 32 * 1024 * 1024  # 32MB 输出上限
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
@@ -114,65 +114,72 @@ def _run_one(cwd, stdin_data: bytes, time_limit_ms: int, memory_limit_mb: int, p
     return out or b'', err or b'', int(elapsed), timed_out, rc
 
 
-def grade_blanks(answers, keys):
+def _case_result(index, status, elapsed, message, points):
+    return {'case': index, 'status': status, 'time': elapsed, 'message': message,
+            'score': scoring.wire_points(points) if status == 'AC' else 0,
+            'max_score': scoring.wire_points(points)}
+
+
+def grade_blanks(answers, keys, *, case_points=None):
     if not keys or len(answers) != len(keys) or any(not isinstance(answer, str) for answer in answers):
         return 'SE', 0, 0, [], '填空答案包与题目模板不匹配'
+    weights = scoring.resolve_case_points(case_points, len(keys))
     violations = {i for i, answer in enumerate(answers, 1) if code_template.has_blank_semicolon(answer)}
     if violations:
-        detail = [{'case': i, 'status': 'VOID', 'time': 0,
-                   'message': '填空含有分号' if i in violations else '未评测'}
-                  for i in range(1, len(answers) + 1)]
+        detail = [_case_result(i, 'VOID', 0, '填空含有分号' if i in violations else '未评测', points)
+                  for i, points in enumerate(weights, 1)]
         return 'VOID', 0, 0, detail, code_template.blank_semicolon_message(sorted(violations))
     detail = []
-    passed = 0
-    for i, (answer, accepted) in enumerate(zip(answers, keys), 1):
+    score, all_passed = 0, True
+    for i, (answer, accepted, points) in enumerate(zip(answers, keys, weights), 1):
         answer = answer.strip()
         correct = answer in accepted
         if not correct:
             key = code_template.blank_answer_key(answer)
             correct = key is not None and any(code_template.blank_answer_key(candidate) == key for candidate in accepted)
-        passed += correct
-        detail.append({'case': i, 'status': 'AC' if correct else 'WA',
-                       'time': 0, 'message': '' if correct else '答案不匹配'})
-    if passed == len(keys):
-        return 'AC', 100, 0, detail, ''
-    return 'WA', min(99, round(passed * 100 / len(keys))), 0, detail, '存在未通过的填空'
+        if correct:
+            score += points
+        else:
+            all_passed = False
+        detail.append(_case_result(i, 'AC' if correct else 'WA', 0, '' if correct else '答案不匹配', points))
+    if all_passed:
+        return 'AC', score, 0, detail, ''
+    return 'WA', score, 0, detail, '存在未通过的填空'
 
 
 def judge(code: str, testcases, time_limit: int = 1000, memory_limit: int = 256, python: str = None,
-          *, stop_on_failure: bool = False):
+          *, stop_on_failure: bool = False, case_points=None):
     """返回 (status, score, time_used, detail_list, message)"""
     detail = []
     err = syntax_check(code)
     if err:
         return 'CE', 0, 0, [], err
+    weights = scoring.resolve_case_points(case_points, len(testcases))
 
     workdir = tempfile.mkdtemp(prefix='ojrun_')
     try:
         with open(os.path.join(workdir, 'main.py'), 'w', encoding='utf-8', newline='\n') as f:
             f.write(code)
 
-        total = len(testcases) or 1
-        passed = 0
+        score = 0
         max_time = 0
         final_status = 'AC'
 
-        for idx, tc in enumerate(testcases):
+        for idx, (tc, points) in enumerate(zip(testcases, weights), 1):
             tin = tc.get('input') or ''
             tout = tc.get('output') or ''
             try:
                 out, errb, elapsed, timed_out, rc = _run_one(
                     workdir, tin.encode('utf-8', 'replace'), time_limit or 1000, memory_limit, python)
             except Exception as e:  # 极端情况：进程起不来
-                detail.append({'case': idx + 1, 'status': 'SE', 'time': 0,
-                               'message': '评测系统错误：%s' % e})
+                detail.append(_case_result(idx, 'SE', 0, '评测系统错误：%s' % e, points))
                 final_status = 'SE'
                 break
 
             max_time = max(max_time, elapsed)
             if rc == judge_limits.SETUP_ERROR and errb.startswith(judge_limits.SETUP_MARKER):
-                detail.append({'case': idx + 1, 'status': 'SE', 'time': elapsed,
-                               'message': '无法为评测进程设置内存限制：%s' % _short_err(errb.decode('utf-8', 'replace'))})
+                detail.append(_case_result(idx, 'SE', elapsed,
+                                           '无法为评测进程设置内存限制：%s' % _short_err(errb.decode('utf-8', 'replace')), points))
                 final_status = 'SE'
                 break
             out_text = out.decode('utf-8', 'replace')
@@ -192,21 +199,14 @@ def judge(code: str, testcases, time_limit: int = 1000, memory_limit: int = 256,
                 st, msg = 'AC', ''
 
             if st == 'AC':
-                passed += 1
-            else:
-                if final_status == 'AC':
-                    final_status = st
+                score += points
+            elif final_status == 'AC':
+                final_status = st
 
-            detail.append({
-                'case': idx + 1,
-                'status': st,
-                'time': int(elapsed),
-                'message': msg,
-            })
+            detail.append(_case_result(idx, st, int(elapsed), msg, points))
             if stop_on_failure and st != 'AC':
                 break
 
-        score = 100 if passed == total else min(99, round(passed * 100.0 / total))
         return final_status, score, max_time, detail, ('' if final_status == 'AC' else _summary(final_status))
     except Exception:
         traceback.print_exc()
