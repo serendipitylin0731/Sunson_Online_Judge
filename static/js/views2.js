@@ -158,44 +158,46 @@
     } catch (e) { A.toast(e.message, 'err'); }
   };
 
-  // ============================================================ 积分
-  V.pointsTab = 'log';
-  async function renderAdminPoints() {
-    const query = A.query;
-    const showRedemptions = query.tab === 'redemptions';
-    const data = await A.get(showRedemptions ? '/api/redemptions?all=1' : '/api/points/rank');
-    if (A.route !== '/points' || A.query !== query) return;
-
-    A.setCrumb([{ t: '学生积分与兑换' }]);
-    const page = view();
-    page.innerHTML = `
-      <div class="page-head"><h1>学生积分与兑换</h1></div>
-      <div class="tabs" aria-label="学生积分与兑换栏目">
-        <a class="tab${showRedemptions ? '' : ' on'}" href="#/points" ${showRedemptions ? '' : 'aria-current="page"'}>积分排行</a>
-        <a class="tab${showRedemptions ? ' on' : ''}" href="#/points?tab=redemptions" ${showRedemptions ? 'aria-current="page"' : ''}>学生兑换</a>
-      </div>
-      ${showRedemptions ? renderAdminRedemptions(data) : V.rankTable(data)}`;
-    if (showRedemptions) {
-      page.querySelectorAll('[data-redemption-detail]').forEach((button) => {
-        const id = Number(button.dataset.redemptionDetail);
-        button.addEventListener('click', () => showRedemptionDetail(data.find((record) => record.id === id)));
-      });
+  // ============================================================ 商城与积分
+  function mallHeader(tab, subtitle = '', actions = '') {
+    const tabs = [
+      { id: '', label: '商城商品' },
+      { id: 'rank', label: '积分排行' },
+      A.isAdmin() ? { id: 'redemptions', label: '学生兑换' } : { id: 'log', label: '积分明细' },
+    ];
+    const crumbs = [{ t: '积分商城' }];
+    if (tab) {
+      crumbs[0].href = '#/mall';
+      crumbs.push({ t: tabs.find((entry) => entry.id === tab).label });
     }
+    A.setCrumb(crumbs);
+    return `
+      <div class="page-head">
+        <div><h1>积分商城</h1>${subtitle ? `<p>${subtitle}</p>` : ''}</div>
+        ${actions}
+      </div>
+      <nav class="tabs" aria-label="积分商城栏目">
+        ${tabs.map(({ id, label }) => `<a class="tab${id === tab ? ' on' : ''}"
+          href="#/mall${id ? '?tab=' + id : ''}" ${id === tab ? 'aria-current="page"' : ''}>${label}</a>`).join('')}
+      </nav>`;
   }
 
-  V.points = async function () {
-    if (A.isAdmin()) return renderAdminPoints();
-    A.setCrumb([{ t: '积分与排行' }]);
-    const [log, rank] = await Promise.all([
-      A.get('/api/points/log?page=1&page_size=30'),
-      A.get('/api/points/rank'),
-    ]);
+  async function renderMallRank() {
+    const query = A.query;
+    const rank = await A.get('/api/points/rank');
+    if (A.route !== '/mall' || A.query !== query) return;
+    view().innerHTML = mallHeader('rank') + V.rankTable(rank);
+  }
+
+  async function renderMallPointLog() {
+    const query = A.query;
+    const log = await A.get('/api/points/log?page=1&page_size=30');
+    if (A.route !== '/mall' || A.query !== query) return;
     const u = A.user;
     const nextLevel = (A.meta.levels || []).find((l) => l.threshold > u.points);
 
     view().innerHTML = `
-      <div class="page-head"><div><h1>积分与排行</h1>
-        <p>首次通过题目、按时完成作业和在竞赛中获得 AC 都能获得积分，积分可在商城兑换奖品</p></div></div>
+      ${mallHeader('log', '首次通过题目、按时完成作业和在竞赛中获得 AC 都能获得积分')}
 
       <div class="grid points-summary">
         <div class="card" style="background:var(--gold-bg);border-color:var(--amber-line)">
@@ -203,7 +205,6 @@
             <div class="small" style="color:var(--amber)">我的积分</div>
             <div style="font-size:34px;font-weight:750;letter-spacing:-.03em;color:var(--amber);line-height:1.2">${u.points}</div>
             <div class="small" style="color:var(--amber)">${A.esc(u.level)}${nextLevel ? ' · 距 ' + nextLevel.name + ' 还差 ' + (nextLevel.threshold - u.points) + ' 分' : ' · 已满级'}</div>
-            <a class="btn btn-sm" style="margin-top:12px" href="#/mall">去积分商城 →</a>
           </div>
         </div>
         <div class="card"><div class="card-body" style="padding:20px">
@@ -218,11 +219,7 @@
         </div></div>
       </div>
 
-      <div class="tabs">
-        <button class="tab ${V.pointsTab === 'log' ? 'on' : ''}" onclick="V.pointsTab='log';V.points()">积分明细</button>
-        <button class="tab ${V.pointsTab === 'rank' ? 'on' : ''}" onclick="V.pointsTab='rank';V.points()">排行榜</button>
-      </div>
-      ${V.pointsTab === 'log' ? (log.items.length ? `<div class="card"><div class="table-wrap"><table class="tbl">
+      ${log.items.length ? `<div class="card"><div class="table-wrap"><table class="tbl">
         <thead><tr><th>时间</th><th>说明</th><th class="num">变动</th><th class="num">余额</th></tr></thead>
         <tbody>${log.items.map((l) => `<tr>
           <td class="small muted">${A.fmtDate(l.created_at)}</td>
@@ -231,9 +228,8 @@
             ${l.delta > 0 ? '+' : ''}${l.delta}</td>
           <td class="num muted">${l.balance}</td>
         </tr>`).join('')}</tbody></table></div></div>`
-        : `<div class="card"><div class="card-body">${emptyBox('还没有积分记录', '去做几道题吧', '🌱')}</div></div>`)
-        : V.rankTable(rank)}`;
-  };
+        : `<div class="card"><div class="card-body">${emptyBox('还没有积分记录', '去做几道题吧', '🌱')}</div></div>`}`;
+  }
 
   V.rankTable = function (rank) {
     if (!rank.length) return `<div class="card"><div class="card-body">${emptyBox('还没有排行数据')}</div></div>`;
@@ -253,23 +249,22 @@
         </tr>`).join('')}</tbody></table></div></div>`;
   };
 
-  // ============================================================ 商城
   V.mall = async function () {
+    const query = A.query;
+    if (query.tab === 'rank') return renderMallRank();
+    if (query.tab === 'redemptions' && A.isAdmin()) return renderMallRedemptions();
+    if (query.tab === 'log' && !A.isAdmin()) return renderMallPointLog();
     if (A.isAdmin()) return V.adMall();
-    A.setCrumb([{ t: '积分商城' }]);
     const [items, redemptions] = await Promise.all([
       A.get('/api/mall'),
       A.get('/api/redemptions'),
     ]);
+    if (A.route !== '/mall' || A.query !== query) return;
     const myPoints = A.user.points;
 
     view().innerHTML = `
-      <div class="page-head">
-        <div><h1>积分商城</h1><p>用积分兑换奖品，兑换后凭记录找管理员领取</p></div>
-        <div class="right">
-          <span class="pts-chip">🪙 ${myPoints} <small>可用积分</small></span>
-        </div>
-      </div>
+      ${mallHeader('', '用积分兑换奖品，兑换后凭记录找管理员领取',
+        `<div class="right"><span class="pts-chip">🪙 ${myPoints} <small>可用积分</small></span></div>`)}
 
       ${items.length ? `<div class="grid grid-auto">${items.map((it) => {
         const out = it.stock === 0;
@@ -325,7 +320,7 @@
       A.user.points = r.points;
       A.renderTop(); A.renderSide();
       A.toast(r.message);
-      V.mall();
+      if (A.route === '/mall' && !A.query.tab) await V.mall();
     } catch (e) { A.toast(e.message, 'err'); }
   };
 
@@ -503,15 +498,15 @@
     }
     const tab = A.query.tab;
     if (['problems', 'contests', 'assignments', 'resources', 'mall'].includes(tab)) return A.go(`#/${tab}`, true);
-    if (tab === 'redemptions') return A.go('#/points?tab=redemptions', true);
+    if (tab === 'redemptions') return A.go('#/mall?tab=redemptions', true);
     if (ATABS.some(([key]) => key === tab)) V.adminTab = tab;
     A.setCrumb([{ t: '管理后台' }]);
     view().innerHTML = `
       <div class="page-head"><h1>管理后台</h1>
         <div class="right small muted">当前管理员：${A.esc(A.user.display_name)}</div></div>
       <div class="tabs pill">
-        ${ATABS.map(([k, t]) => `<button class="tab ${V.adminTab === k ? 'on' : ''}"
-          onclick="V.adminTab='${k}';V.admin()">${t}</button>`).join('')}
+        ${ATABS.map(([k, t]) => `<a class="tab ${V.adminTab === k ? 'on' : ''}"
+          href="#/admin?tab=${k}">${t}</a>`).join('')}
       </div>
       <div id="adBody"><div style="padding:40px;text-align:center;color:var(--muted)">加载中…</div></div>`;
     const fns = {
@@ -523,10 +518,15 @@
 
   // ---------- 概览
   V.adOverview = async function () {
-    const d = await A.get('/api/admin/overview');
-    const s = d.stats;
     const box = document.getElementById('adBody');
-    const statusName = { AC: '通过', WA: '答案错误', TLE: '超时', MLE: '超出内存限制', RE: '运行错误', CE: '语法错误', PD: '等待', JD: '评测中' };
+    const query = A.query;
+    const period = Object.hasOwn(A.submissionPeriods, query.period) ? query.period : '24h';
+    const [d, announcements] = await Promise.all([
+      A.get('/api/admin/overview?period=' + period),
+      A.get('/api/admin/announcements'),
+    ]);
+    if (!box?.isConnected || A.route !== '/admin' || V.adminTab !== 'overview' || A.query !== query) return;
+    const s = d.stats;
     const maxC = Math.max(1, ...d.by_status.map((x) => x.c));
     box.innerHTML = `
       <div class="admin-overview-summary">
@@ -534,12 +534,20 @@
           <div class="stat"><div class="ico">${A.icon('user', 19)}</div><div><b>${s.users}</b><span>注册用户${s.pending_users ? ' · ' + s.pending_users + ' 待审核' : ''}</span></div></div>
           <div class="stat"><div class="ico">${A.icon('list', 19)}</div><div><b>${s.problems}</b><span>题目</span></div></div>
           <div class="stat"><div class="ico">${A.icon('code', 19)}</div><div><b>${s.submissions}</b><span>提交（近 24h ${s.today_submissions}）</span></div></div>
-          <a class="stat" href="#/points?tab=redemptions"><div class="ico">${A.icon('gift', 19)}</div><div><b>${s.pending_redemptions}</b><span>待处理兑换</span></div></a>
+          <a class="stat" href="#/mall?tab=redemptions"><div class="ico">${A.icon('gift', 19)}</div><div><b>${s.pending_redemptions}</b><span>待处理兑换</span></div></a>
         </div>
-        <div class="card"><div class="card-head"><h3>评测状态分布</h3></div>
+        <div class="card"><div class="card-head admin-overview-chart-head">
+          <h3>近期评测状态分布</h3>
+          <div class="right">
+            <select class="select input-sm" aria-label="评测时间范围" onchange="App.go('#/admin?tab=overview&amp;period=' + this.value)">
+              ${Object.entries(A.submissionPeriods).map(([key, label]) => `<option value="${key}" ${key === period ? 'selected' : ''}>${label}</option>`).join('')}
+            </select>
+            <a class="btn btn-sm" href="#/submissions?period=${period}">最近提交</a>
+          </div>
+        </div>
           <div class="card-body admin-overview-chart">
             ${d.by_status.length ? d.by_status.map((x) => `<div class="admin-overview-status small">
-              <span>${A.esc(statusName[x.status] || x.status)}</span>
+              <span>${A.statusBadge(x.status)}</span>
               <div class="progress" aria-hidden="true"><i style="width:${Math.round(x.c / maxC * 100)}%"></i></div>
               <span class="num muted">${x.c}</span>
             </div>`).join('') : '<p class="muted small">暂无数据</p>'}
@@ -554,17 +562,25 @@
       ${s.pending_users ? `<div class="card" style="margin-bottom:18px;border-color:var(--amber-line);background:var(--amber-soft)">
         <div class="card-body" style="padding:14px 18px">
           <span class="badge warn">待处理</span> 有 <b>${s.pending_users}</b> 个注册申请等待审核
-          <button class="btn btn-sm btn-primary" style="margin-left:10px" onclick="V.adminTab='users';V.admin()">去审核</button>
+          <a class="btn btn-sm btn-primary" style="margin-left:10px" href="#/admin?tab=users">去审核</a>
         </div></div>` : ''}
-      <div class="card"><div class="card-head"><h3>最近提交</h3></div>
-          <div class="table-wrap"><table class="tbl">
-            <thead><tr><th style="width:56px">状态</th><th>题目</th><th style="width:88px">用户</th>
-              <th class="num" style="width:96px">时间</th></tr></thead>
-            <tbody>${d.recent.map((r) => `<tr class="row-link" onclick="App.go('#/submission/${r.id}')">
-              <td>${A.statusBadge(r.status)}</td><td class="cell-title">${A.esc(r.problem_title)}</td>
-              <td class="small" style="word-break:break-all">${A.esc(r.display_name)}</td>
-              <td class="num small muted" style="white-space:nowrap">${A.fmtTime(r.created_at)}</td></tr>`).join('')}</tbody>
-          </table></div></div>`;
+      <div class="card"><div class="card-head"><h3>公告管理</h3>
+        <div class="right"><button class="btn btn-sm btn-primary" onclick="V.adNewAnn()">+ 发布公告</button></div></div>
+        <div class="card-body" style="padding-top:8px">
+          ${announcements.map((a) => `<div class="list-item" style="flex-wrap:wrap">
+            <div class="ico">${a.pinned ? '📢' : '📄'}</div>
+            <div style="min-width:0;flex:1">
+              <div class="ann-title">${A.esc(a.title)} ${a.pinned ? '<span class="badge primary">置顶</span>' : ''}
+                <span class="badge ${a.show_on_home ? 'ok' : ''}">${a.show_on_home ? '首页显示' : '首页隐藏'}</span></div>
+              <div class="ann-body md">${A.md((a.content || '').slice(0, 160))}</div>
+              <div class="small muted">${A.fmtDate(a.created_at)}</div>
+            </div>
+            <div class="flex" style="flex-wrap:wrap">
+              <button type="button" class="btn btn-sm" onclick="V.adSetAnnHome(${a.id}, ${!a.show_on_home}, this)">${a.show_on_home ? '从首页隐藏' : '在首页显示'}</button>
+              <button type="button" class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelAnn(${a.id})">删除</button>
+            </div>
+          </div>`).join('') || emptyBox('暂无公告')}
+        </div></div>`;
   };
 
   // ---------- 题目管理
@@ -980,7 +996,7 @@
               aria-label="搜索用户" value="${A.esc(kw)}"
               onkeydown="if(event.key==='Enter')V.adSearchUser(this.value)">
             <a class="btn btn-sm" href="/api/admin/export/grades?scope=overall">导出总成绩</a>
-            <a class="btn btn-sm" href="#/points">学生积分与兑换</a>
+            <a class="btn btn-sm" href="#/mall?tab=rank">学生积分排行</a>
             <button class="btn btn-sm" onclick="V.importUsers()">批量导入学生</button>
           </div></div>
 
@@ -1302,12 +1318,21 @@
   };
 
   // ---------- 代码查重
+  function plagiarismThresholdOptions(defaultThreshold, selected = defaultThreshold) {
+    const values = [0.7, 0.8, 0.9, 0.95, defaultThreshold];
+    if (selected >= 0.5 && selected <= 0.99) values.push(selected);
+    return [...new Set(values)].sort((a, b) => a - b)
+      .map((value) => `<option value="${value}" ${value === selected ? 'selected' : ''}>≥ ${Math.round(value * 100)}%</option>`).join('');
+  }
+
   V.adPlagiarism = async function () {
-    const d = await A.get('/api/admin/plagiarism');
     const box = document.getElementById('adBody');
-    const thCfg = Math.min(0.99, Math.max(0.5, Number(d.threshold) || 0.8));
-    const thOpts = [...new Set([0.7, 0.8, 0.9, 0.95, Number(thCfg.toFixed(2))])].sort((a, b) => a - b);
-    const thDef = Number(thCfg.toFixed(2));
+    const d = await A.get('/api/admin/plagiarism');
+    if (!box?.isConnected || A.route !== '/admin' || V.adminTab !== 'plagiarism') return;
+    const thDef = Number(Math.min(0.99, Math.max(0.5, Number(d.threshold) || 0.8)).toFixed(2));
+    const requestedThreshold = Number(A.query.threshold);
+    const scanThreshold = A.query.problem_id && requestedThreshold >= 0.5 && requestedThreshold <= 0.99
+      ? requestedThreshold : thDef;
     box.innerHTML = `
       <div class="card" style="margin-bottom:16px">
         <div class="card-body" style="padding:16px 18px">
@@ -1321,12 +1346,20 @@
             <div class="field" style="margin:0;width:170px;max-width:100%">
               <label class="label" for="plagTh">相似度阈值</label>
               <select class="select" id="plagTh">
-                ${thOpts.map((v) => `<option value="${v}" ${v === thDef ? 'selected' : ''}>≥ ${Math.round(v * 100)}%</option>`).join('')}
+                ${plagiarismThresholdOptions(thDef, scanThreshold)}
               </select>
             </div>
             <button class="btn btn-primary" style="align-self:flex-end" onclick="V.plagScan()">开始查重</button>
           </div>
           <p class="hint" style="margin-top:10px">对每道题取每位学生「最好的一次提交」两两比对；已做过变量改名、常量替换、注释删除的归一化。</p>
+          <div class="divider"></div>
+          <form class="filter-bar" onsubmit="event.preventDefault(); V.savePlagiarismThreshold(this)">
+            <div class="field" style="margin:0;width:170px;max-width:100%">
+              <label class="label" for="plagDefaultThreshold">默认查重阈值</label>
+              <input class="input" type="number" id="plagDefaultThreshold" min="0.5" max="0.99" step="0.01" required value="${thDef.toFixed(2)}">
+            </div>
+            <button type="submit" class="btn" style="align-self:flex-end">保存默认阈值</button>
+          </form>
         </div>
       </div>
       <div id="plagResult">${d.problems.length
@@ -1334,11 +1367,23 @@
         : `<div class="card"><div class="card-body">${emptyBox('还没有可查重的题目', '同一道题至少要有 2 名学生提交过', '📭')}</div></div>`}</div>`;
     if (A.query.problem_id) {
       const sel = document.getElementById('plagProblem');
-      const th = document.getElementById('plagTh');
       if (sel) sel.value = String(A.query.problem_id);
-      if (th && A.query.threshold) th.value = A.query.threshold;
       V.plagScan();
     }
+  };
+
+  V.savePlagiarismThreshold = async function (form) {
+    const input = form.querySelector('input');
+    const button = form.querySelector('button');
+    if (!input.reportValidity() || button.disabled) return;
+    button.disabled = true;
+    const value = input.valueAsNumber;
+    try {
+      await A.put('/api/admin/settings', { plagiarism_threshold: value });
+      if (form.isConnected) document.getElementById('plagTh').innerHTML = plagiarismThresholdOptions(value);
+      A.toast('默认查重阈值已保存');
+    } catch (e) { A.toast(e.message, 'err'); }
+    finally { button.disabled = false; }
   };
 
   V.plagScan = async function () {
@@ -2113,14 +2158,15 @@
 
   // ---------- 商城管理
   V.adMall = async function () {
+    const query = A.query;
     const items = await A.get('/api/admin/mall');
-    if (A.route !== '/mall') return;
-    A.setCrumb([{ t: '商城商品' }]);
+    if (A.route !== '/mall' || A.query !== query) return;
     view().innerHTML = `
-      <div class="page-head">
-        <div><h1>商城商品</h1><p>共 ${items.length} 件商品</p></div>
-        <div class="right"><button class="btn btn-primary" onclick="V.adminNewItem()">添加商品</button></div>
-      </div>
+      ${mallHeader('', `共 ${items.length} 件商品`,
+        `<div class="right module-management-controls">
+          <button class="btn" onclick="V.openPointRules()">积分规则</button>
+          <button class="btn btn-primary" onclick="V.adminNewItem()">添加商品</button>
+        </div>`)}
       <div class="card"><div class="table-wrap"><table class="tbl">
         <thead><tr><th style="width:60px"></th><th>商品</th><th style="width:100px">分类</th>
           <th class="num" style="width:90px">积分</th><th class="num" style="width:90px">库存</th>
@@ -2140,10 +2186,43 @@
       </table></div></div>`;
   };
 
+  V.openPointRules = async function () {
+    const query = A.query;
+    let full;
+    try { full = await A.get('/api/admin/settings'); }
+    catch (e) { return A.toast(e.message, 'err'); }
+    if (A.route !== '/mall' || A.query !== query || !A.isAdmin()) return;
+    let points = A.meta.settings.difficulty_points;
+    try { points = JSON.parse(full.difficulty_points) || points; }
+    catch { /* 沿用站点默认积分 */ }
+    const pointRow = (id, label, value, max = Number.MAX_SAFE_INTEGER) => `
+      <label class="kv" style="align-items:center">
+        <span>${label}</span>
+        <input class="input input-sm" id="${id}" style="width:90px" type="number"
+          min="0" max="${max}" step="1" required value="${A.esc(value)}">
+      </label>`;
+    A.modal({
+      title: '积分规则',
+      body: `<form id="pointRules" onsubmit="event.preventDefault(); V.savePointRules(this)">
+        <p class="hint">按难度设置题目首通过积分。</p>
+        ${A.meta.difficulties.map((difficulty, i) =>
+          pointRow('dp' + i, A.diffBadge(difficulty), points?.[difficulty] ?? 0)).join('')}
+        ${pointRow('contestAcPoints', '竞赛通过奖励', full.contest_ac_points)}
+        <p class="hint">在竞赛中通过题目后，每人每场最多领取一次。</p>
+        ${pointRow('assignmentDefaultPoints', '作业默认完成奖励', full.assignment_default_points, 500)}
+        <p class="hint">布置新作业时自动填入，可为每份作业单独调整。奖励填 0 表示停发。</p>
+      </form>`,
+      footer: `<button class="btn" onclick="App.closeModal()">取消</button>
+        <button class="btn btn-primary" id="savePointRules" form="pointRules" type="submit">保存积分规则</button>`,
+    });
+  };
+
   V.adDelItem = async function (id) {
+    const query = A.query;
     if (!(await A.confirm('删除商品不会影响已有兑换记录，确定吗？', { danger: true, okText: '删除' }))) return;
     await A.del('/api/admin/mall/' + id);
-    A.toast('已删除'); V.adMall();
+    A.toast('已删除');
+    if (A.route === '/mall' && A.query === query) await V.adMall();
   };
 
   V.adminNewItem = function () {
@@ -2199,11 +2278,23 @@
       if (f.id) await A.put('/api/admin/mall/' + f.id, f);
       else await A.post('/api/admin/mall', f);
       A.closeModal(); A.toast('已保存');
-      if (A.route === '/mall') V.adMall();
+      if (A.route === '/mall' && !A.query.tab) await V.adMall();
     } catch (e) { A.toast(e.message, 'err'); }
   };
 
   // ---------- 兑换处理
+  async function renderMallRedemptions() {
+    const query = A.query;
+    const records = await A.get('/api/redemptions?all=1');
+    if (A.route !== '/mall' || A.query !== query) return;
+    const page = view();
+    page.innerHTML = mallHeader('redemptions') + renderAdminRedemptions(records);
+    page.querySelectorAll('[data-redemption-detail]').forEach((button) => {
+      const id = Number(button.dataset.redemptionDetail);
+      button.addEventListener('click', () => showRedemptionDetail(records.find((record) => record.id === id)));
+    });
+  }
+
   function renderAdminRedemptions(list) {
     if (!list.length) return `<div class="card"><div class="card-body">${emptyBox('暂无兑换申请')}</div></div>`;
     const pendingCount = list.filter((r) => r.status === 'pending').length;
@@ -2262,39 +2353,50 @@
     try {
       await A.post(`/api/redemptions/${id}/handle`, { action, note });
       A.toast('已处理');
-      if (A.route === '/points' && A.query.tab === 'redemptions') await renderAdminPoints();
+      if (A.route === '/mall' && A.query.tab === 'redemptions') await renderMallRedemptions();
     } catch (e) { A.toast(e.message, 'err'); }
   };
 
   // ---------- 设置
+  function loginLocks(sec) {
+    const locked = [
+      ...sec.by_user.filter((entry) => entry.locked).map((entry) => ({ ...entry, kind: 'user', key: entry.username })),
+      ...sec.by_ip.filter((entry) => entry.locked).map((entry) => ({ ...entry, kind: 'ip', key: entry.ip })),
+    ];
+    return `<div class="hint" style="margin-bottom:6px">当前被锁定（${locked.length}）</div>
+      ${locked.length ? locked.map((entry) => `<div class="list-item">
+        <div class="ico">🔒</div>
+        <div style="min-width:0;flex:1">
+          <div style="overflow-wrap:anywhere"><b>${A.esc(entry.key)}</b>
+            <span class="badge">${entry.kind === 'user' ? '账号' : 'IP'}</span></div>
+          <div class="small muted">失败 ${entry.fails} 次 · 最后一次 ${A.fmtTime(entry.last)}</div>
+        </div>
+        <button type="button" class="btn btn-sm" data-kind="${entry.kind}" data-key="${A.esc(entry.key)}"
+          onclick="V.unlockLogin(this.dataset.kind, this.dataset.key, this)">解锁</button>
+      </div>`).join('') : '<p class="muted small">没有被锁定的账号或 IP。</p>'}`;
+  }
+
+  async function updateLoginLocks() {
+    const locks = document.getElementById('loginLocks');
+    if (!locks) return;
+    const security = await A.get('/api/admin/security/login');
+    if (locks.isConnected) locks.innerHTML = loginLocks(security);
+  }
+
   V.adSettings = async function () {
     const box = document.getElementById('adBody');
-    const meta = await A.refreshMeta();
-    const [full, sec, announcements] = await Promise.all([
+    const [meta, full, sec] = await Promise.all([
+      A.refreshMeta(),
       A.get('/api/admin/settings'),
-      A.get('/api/admin/security/login').catch(() => null),
-      A.get('/api/admin/announcements'),
+      A.get('/api/admin/security/login'),
     ]);
     if (!box?.isConnected || A.route !== '/admin' || V.adminTab !== 'settings') return;
     const s = meta.settings;
-    const lg = (sec && sec.rules) || { on: true, ip_limit: 10, user_limit: 5, lock: 600 };
-    const locked = [].concat(
-      ((sec && sec.by_user) || []).filter((x) => x.locked)
-        .map((x) => ({ kind: 'user', key: x.username, fails: x.fails, last: x.last })),
-      ((sec && sec.by_ip) || []).filter((x) => x.locked)
-        .map((x) => ({ kind: 'ip', key: x.ip, fails: x.fails, last: x.last }))
-    );
-    const cols = A.meta.difficulties;
-    const pointRow = (id, label, points, max = Number.MAX_SAFE_INTEGER) => `
-      <label class="kv" style="align-items:center">
-        <span>${label}</span>
-        <input class="input input-sm" id="${id}" style="width:90px" type="number"
-          min="0" max="${max}" step="1" required value="${A.esc(points)}">
-      </label>`;
+    const lg = sec.rules;
     box.innerHTML = `
-      <div class="grid grid-2">
+      <div class="grid grid-2" style="align-items:start">
         <div class="card"><div class="card-head"><h3>站点设置</h3></div>
-          <div class="card-body">
+          <form class="card-body" onsubmit="event.preventDefault(); V.saveSettings(this)">
             <div class="field"><label class="label">站点名称</label>
               <input class="input" id="stName" value="${A.esc(s.site_name)}"></div>
             <div class="field"><label class="label">副标题</label>
@@ -2307,174 +2409,151 @@
             <label class="check"><input type="checkbox" id="stAuto" ${s.auto_approve ? 'checked' : ''}>
               注册后自动通过审核（不需要人工审核）</label>
             <div class="divider"></div>
-            <button class="btn btn-primary" onclick="V.saveSettings()">保存设置</button>
-          </div></div>
+            <div class="field"><label class="label" for="stWorkers">评测进程数</label>
+              <input class="input" type="number" id="stWorkers" min="1" max="8" required
+                value="${A.esc(full.judge_workers || '2')}">
+              <p class="hint">允许同时评测 1–8 份提交。减少进程数需要重启服务。</p>
+            </div>
+            <div class="field"><label class="label" for="stJudgePy">评测解释器</label>
+              <input class="input" id="stJudgePy" list="pySuggest"
+                placeholder="${A.esc(full.judge_python_effective || '')}" value="${A.esc(full.judge_python || '')}">
+              <datalist id="pySuggest"><option value="${A.esc(full.server_python || '')}"></option></datalist>
+              <p class="hint">留空时使用服务的 Python。当前生效 <code id="stJudgeEffective"
+                style="overflow-wrap:anywhere">${A.esc(full.judge_python_effective || '')}</code></p>
+            </div>
+            <button type="submit" class="btn btn-primary">保存设置</button>
+          </form></div>
 
-        <div class="card"><div class="card-head"><h3>积分与评测</h3></div>
+        <div class="card"><div class="card-head" style="flex-wrap:wrap"><h3>登录保护</h3>
+          <a class="btn btn-sm right" href="#/admin/login-records">查看登录记录</a></div>
           <div class="card-body">
-            <div class="hint" style="margin-bottom:10px">按难度设置题目首通过积分</div>
-            ${cols.map((d, i) => pointRow('dp' + i, A.diffBadge(d), s.difficulty_points?.[d] ?? 0)).join('')}
-            ${pointRow('contestAcPoints', '竞赛通过奖励', full.contest_ac_points)}
-            <p class="hint">在竞赛中通过题目后，每人每场最多领取一次。</p>
-            ${pointRow('assignmentDefaultPoints', '作业默认完成奖励', full.assignment_default_points, 500)}
-            <p class="hint">布置新作业时自动填入，可为每份作业单独调整。奖励填 0 表示停发。</p>
-            <div class="divider"></div>
-            <div class="hint">评测进程数（同时评测的提交数，1–8）：</div>
-            <input class="input" type="number" id="stWorkers" value="${A.esc(full.judge_workers || '2')}" style="width:120px;margin-top:6px">
-            <div class="divider"></div>
-            <div class="hint">评测解释器（跑学生代码用的 Python，留空 = 跟随服务解释器）：</div>
-            <input class="input" id="stJudgePy" style="margin-top:6px" list="pySuggest"
-              placeholder="${A.esc(full.judge_python_effective || '')}"
-              value="${A.esc(full.judge_python || '')}">
-            <datalist id="pySuggest">
-              <option value="${A.esc(full.server_python || '')}"></option>
-            </datalist>
-            <div class="hint" style="margin-top:7px">当前生效：
-              <code style="word-break:break-all">${A.esc(full.judge_python_effective || '')}</code>
-              ${full.judge_python ? '' : '<span class="badge ok" style="margin-left:6px">跟随服务</span>'}</div>
-            <div class="hint" style="margin-top:4px">换解释器后，学生能 import 的库就是那个环境里装过的库。</div>
-            <div class="divider"></div>
-            <div class="hint">默认查重阈值（0.5–0.99，越高越严格）：</div>
-            <input class="input" type="number" id="stPlag" step="0.05" min="0.5" max="0.99"
-              value="${A.esc(full.plagiarism_threshold || '0.80')}" style="width:120px;margin-top:6px">
-            <div class="divider"></div>
-            <button class="btn btn-primary" onclick="V.savePointRules()">保存积分与评测设置</button>
-          </div></div>
-      </div>
-
-      <div class="card" style="margin-top:18px"><div class="card-head"><h3>登录保护</h3>
-        <div class="right small muted">防止有人拿字典反复猜密码</div></div>
-        <div class="card-body">
-          <div class="grid grid-2">
-            <div>
+            <form onsubmit="event.preventDefault(); V.saveLoginGuard(this)">
               <label class="check" style="margin-bottom:12px">
                 <input type="checkbox" id="lgOn" ${lg.on ? 'checked' : ''}> 开启登录保护</label>
-              <div class="hint" style="margin-bottom:10px">
-                在锁定时长内，同一 IP 或同一账号失败次数达到上限，就先拒绝登录（连正确密码也进不来），
-                到期自动恢复。被拒绝的尝试不计数，不会无限延长锁定时长。</div>
-              <div class="kv" style="align-items:center"><span>同一 IP 失败上限</span>
-                <input class="input input-sm" type="number" min="3" max="100" id="lgIp"
-                  value="${lg.ip_limit}" style="width:90px"></div>
-              <div class="kv" style="align-items:center"><span>同一账号失败上限</span>
-                <input class="input input-sm" type="number" min="3" max="50" id="lgUser"
-                  value="${lg.user_limit}" style="width:90px"></div>
-              <div class="kv" style="align-items:center"><span>锁定时长（秒）</span>
-                <input class="input input-sm" type="number" min="30" max="86400" id="lgLock"
-                  value="${lg.lock}" style="width:110px"></div>
+              <p class="hint" style="margin-bottom:10px">同一 IP 或账号在锁定时长内的失败次数达到上限时，系统暂时拒绝登录，到期自动恢复。</p>
+              <label class="kv" style="align-items:center"><span>同一 IP 失败上限</span>
+                <input class="input input-sm" type="number" min="3" max="100" id="lgIp" required
+                  value="${lg.ip_limit}" style="width:90px"></label>
+              <label class="kv" style="align-items:center"><span>同一账号失败上限</span>
+                <input class="input input-sm" type="number" min="3" max="50" id="lgUser" required
+                  value="${lg.user_limit}" style="width:90px"></label>
+              <label class="kv" style="align-items:center"><span>锁定时长（秒）</span>
+                <input class="input input-sm" type="number" min="30" max="86400" id="lgLock" required
+                  value="${lg.lock}" style="width:110px"></label>
               <div class="divider"></div>
-              <button class="btn btn-primary" onclick="V.saveLoginGuard()">保存登录保护</button>
-              <div class="hint" style="margin-top:8px">
-                自己也被锁了、进不了后台？在项目目录执行
-                <code>python tools/login_guard.py --unlock 登录标识</code> 即可解锁。</div>
-            </div>
-            <div>
-              <div class="hint" style="margin-bottom:6px">当前被锁定（${locked.length}）</div>
-              ${locked.length ? locked.map((x) => `<div class="list-item">
-                <div class="ico">🔒</div>
-                <div style="min-width:0;flex:1">
-                  <div><b>${A.esc(x.key)}</b>
-                    <span class="badge">${x.kind === 'user' ? '账号' : 'IP'}</span></div>
-                  <div class="small muted">失败 ${x.fails} 次 · 最后一次 ${A.fmtTime(x.last)}</div>
-                </div>
-                <button class="btn btn-sm" data-kind="${x.kind}" data-key="${A.esc(x.key)}"
-                  onclick="V.unlockLogin(this.dataset.kind, this.dataset.key)">解锁</button>
-              </div>`).join('') : '<p class="muted small" style="margin-bottom:10px">没有被锁定的账号或 IP。</p>'}
-            </div>
-          </div>
-          <div class="divider"></div>
-          <div class="hint" style="margin-bottom:6px">最近登录记录</div>
-          <div class="table-wrap"><table class="tbl">
-            <thead><tr><th style="width:120px">时间</th><th>账号</th>
-              <th style="width:140px">IP</th><th style="width:70px">结果</th></tr></thead>
-            <tbody>${((sec && sec.recent) || []).slice(0, 8).map((r) => `<tr>
-              <td class="small muted" style="white-space:nowrap">${A.fmtTime(r.created_at)}</td>
-              <td class="small">${A.esc(r.username) || '-'}</td>
-              <td class="small mono" style="white-space:nowrap">${A.esc(r.ip) || '-'}</td>
-              <td>${r.success ? '<span class="badge ok">成功</span>'
-                               : '<span class="badge warn">失败</span>'}</td>
-            </tr>`).join('') || '<tr><td colspan="4" class="muted small">还没有登录记录</td></tr>'}</tbody>
-          </table></div>
-        </div></div>
-
-      <div class="card" style="margin-top:18px"><div class="card-head"><h3>公告管理</h3>
-        <div class="right"><button class="btn btn-sm btn-primary" onclick="V.adNewAnn()">+ 发布公告</button></div></div>
-        <div class="card-body" style="padding-top:8px">
-          ${announcements.map((a) => `<div class="list-item" style="flex-wrap:wrap">
-            <div class="ico">${a.pinned ? '📢' : '📄'}</div>
-            <div style="min-width:0;flex:1">
-              <div class="ann-title">${A.esc(a.title)} ${a.pinned ? '<span class="badge primary">置顶</span>' : ''}
-                <span class="badge ${a.show_on_home ? 'ok' : ''}">${a.show_on_home ? '首页显示' : '首页隐藏'}</span></div>
-              <div class="ann-body md">${A.md((a.content || '').slice(0, 160))}</div>
-              <div class="small muted">${A.fmtDate(a.created_at)}</div>
-            </div>
-            <div class="flex" style="flex-wrap:wrap">
-              <button type="button" class="btn btn-sm" onclick="V.adSetAnnHome(${a.id}, ${!a.show_on_home}, this)">${a.show_on_home ? '从首页隐藏' : '在首页显示'}</button>
-              <button type="button" class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelAnn(${a.id})">删除</button>
-            </div>
-          </div>`).join('') || emptyBox('暂无公告')}
-        </div></div>`;
+              <button type="submit" class="btn btn-primary">保存登录保护</button>
+            </form>
+            <p class="hint" style="margin-top:8px">无法登录后台时，在项目目录运行
+              <code style="overflow-wrap:anywhere">python tools/login_guard.py --unlock 登录标识</code> 解锁。</p>
+            <div class="divider"></div>
+            <div id="loginLocks">${loginLocks(sec)}</div>
+          </div></div>
+      </div>`;
   };
 
-  V.saveSettings = async function () {
+  V.adLoginRecords = async function () {
+    A.setCrumb([{ t: '管理后台', href: '#/admin?tab=settings' }, { t: '登录记录' }]);
+    if (!A.isAdmin()) {
+      view().innerHTML = `<div class="card"><div class="card-body">${emptyBox('需要管理员权限', '', '🔒')}</div></div>`;
+      return;
+    }
+    const query = A.query;
+    const { recent } = await A.get('/api/admin/security/login');
+    if (A.route !== '/admin/login-records' || A.query !== query) return;
+    view().innerHTML = `
+      <div class="page-head">
+        <div><h1>登录记录</h1><p>最多显示最近 50 条登录尝试</p></div>
+        <div class="right"><a class="btn" href="#/admin?tab=settings">返回设置</a></div>
+      </div>
+      <div class="card"><div class="table-wrap"><table class="tbl">
+        <thead><tr><th>时间</th><th>账号</th><th>IP</th><th>结果</th></tr></thead>
+        <tbody>${recent.map((record) => `<tr>
+          <td class="small muted" style="white-space:nowrap">${A.fmtDate(record.created_at)}</td>
+          <td class="small">${A.esc(record.username) || '—'}</td>
+          <td class="small mono" style="white-space:nowrap">${A.esc(record.ip) || '—'}</td>
+          <td>${record.success ? '<span class="badge ok">成功</span>' : '<span class="badge warn">失败</span>'}</td>
+        </tr>`).join('') || '<tr><td colspan="4" class="muted small">还没有登录记录</td></tr>'}</tbody>
+      </table></div></div>`;
+  };
+
+  V.saveSettings = async function (form) {
+    const { stName, stSub, stFoot, stReg, stAuto, stWorkers, stJudgePy } = form.elements;
+    const button = form.querySelector('button[type="submit"]');
+    if (!stWorkers.reportValidity() || button.disabled) return;
+    button.disabled = true;
     try {
       await A.put('/api/admin/settings', {
-        site_name: document.getElementById('stName').value.trim() || '星火 OJ',
-        site_subtitle: document.getElementById('stSub').value.trim(),
-        footer_text: document.getElementById('stFoot').value.trim(),
-        registration_open: document.getElementById('stReg').checked ? '1' : '0',
-        auto_approve: document.getElementById('stAuto').checked ? '1' : '0',
+        site_name: stName.value.trim() || '星火 OJ',
+        site_subtitle: stSub.value.trim(),
+        footer_text: stFoot.value.trim(),
+        registration_open: stReg.checked ? '1' : '0',
+        auto_approve: stAuto.checked ? '1' : '0',
+        judge_workers: stWorkers.valueAsNumber,
+        judge_python: stJudgePy.value.trim(),
       });
-      await A.refreshMeta();
-      const s = A.meta.settings;
+      const [meta, full] = await Promise.all([A.refreshMeta(), A.get('/api/admin/settings')]);
+      if (form.isConnected) {
+        form.querySelector('#stJudgeEffective').textContent = full.judge_python_effective;
+        stJudgePy.placeholder = full.judge_python_effective;
+      }
+      const s = meta.settings;
       document.getElementById('brandName').textContent = s.site_name;
       document.getElementById('brandSub').textContent = s.site_subtitle;
       document.getElementById('foot').textContent = s.footer_text;
       A.toast('设置已保存');
     } catch (e) { A.toast(e.message, 'err'); }
+    finally { button.disabled = false; }
   };
 
-  V.savePointRules = async function () {
+  V.savePointRules = async function (form) {
     const cols = A.meta.difficulties;
-    const difficultyInputs = cols.map((_, i) => document.getElementById('dp' + i));
-    const contest = document.getElementById('contestAcPoints');
-    const assignment = document.getElementById('assignmentDefaultPoints');
-    if ([...difficultyInputs, contest, assignment].some((input) => !input.reportValidity())) return;
+    const difficultyInputs = cols.map((_, i) => form.elements['dp' + i]);
+    const { contestAcPoints, assignmentDefaultPoints } = form.elements;
+    const button = document.getElementById('savePointRules');
+    if (!form.reportValidity() || button.disabled) return;
     const dp = Object.fromEntries(cols.map((d, i) => [d, difficultyInputs[i].valueAsNumber]));
+    button.disabled = true;
     try {
       await A.put('/api/admin/settings', {
-        difficulty_points: JSON.stringify(dp),
-        contest_ac_points: contest.valueAsNumber,
-        assignment_default_points: assignment.valueAsNumber,
-        judge_workers: document.getElementById('stWorkers').value || '2',
-        judge_python: (document.getElementById('stJudgePy') || {}).value || '',
-        plagiarism_threshold: (document.getElementById('stPlag') || {}).value || '0.80',
+        difficulty_points: dp,
+        contest_ac_points: contestAcPoints.valueAsNumber,
+        assignment_default_points: assignmentDefaultPoints.valueAsNumber,
       });
       await A.refreshMeta();
-      A.toast('设置已保存');
-      V.adSettings();
+      if (form.isConnected) A.closeModal();
+      A.toast('积分规则已保存');
     } catch (e) { A.toast(e.message, 'err'); }
+    finally { button.disabled = false; }
   };
 
-  V.saveLoginGuard = async function () {
+  V.saveLoginGuard = async function (form) {
+    const { lgOn, lgIp, lgUser, lgLock } = form.elements;
+    const button = form.querySelector('button[type="submit"]');
+    if (!form.reportValidity() || button.disabled) return;
+    button.disabled = true;
     try {
       await A.put('/api/admin/settings', {
-        login_guard: document.getElementById('lgOn').checked ? '1' : '0',
-        login_ip_limit: document.getElementById('lgIp').value || '10',
-        login_user_limit: document.getElementById('lgUser').value || '5',
-        login_lock_seconds: document.getElementById('lgLock').value || '600',
+        login_guard: lgOn.checked ? '1' : '0',
+        login_ip_limit: lgIp.valueAsNumber,
+        login_user_limit: lgUser.valueAsNumber,
+        login_lock_seconds: lgLock.valueAsNumber,
       });
       A.toast('登录保护设置已保存');
-      V.adSettings();
+      await updateLoginLocks();
     } catch (e) { A.toast(e.message, 'err'); }
+    finally { button.disabled = false; }
   };
 
-  V.unlockLogin = async function (kind, key) {
+  V.unlockLogin = async function (kind, key, button) {
+    if (button.disabled) return;
+    button.disabled = true;
     try {
       const payload = kind === 'ip' ? { ip: key } : { username: key };
       const d = await A.post('/api/admin/security/unlock', payload);
       A.toast('已解锁，清掉 ' + (d.cleared || 0) + ' 条失败记录');
-      V.adSettings();
+      await updateLoginLocks();
     } catch (e) { A.toast(e.message, 'err'); }
+    finally { button.disabled = false; }
   };
 
   V.adNewAnn = function () {
@@ -2508,9 +2587,9 @@
   };
 
   async function refreshAnnouncementSettings() {
-    if (A.route === '/admin' && V.adminTab === 'settings') return V.adSettings();
     await A.refreshMeta();
-    if (A.route === '/') await A.rerender();
+    if (A.route === '/admin' && V.adminTab === 'overview') await V.adOverview();
+    else if (A.route === '/') await A.rerender();
   }
 
   V.adSetAnnHome = async function (id, showOnHome, button) {

@@ -201,6 +201,8 @@ CREATE TABLE IF NOT EXISTS submissions (
 CREATE INDEX IF NOT EXISTS idx_sub_user ON submissions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sub_problem ON submissions(problem_id);
 CREATE INDEX IF NOT EXISTS idx_sub_contest ON submissions(contest_id);
+CREATE INDEX IF NOT EXISTS idx_sub_assignment ON submissions(assignment_id);
+CREATE INDEX IF NOT EXISTS idx_sub_created_at ON submissions(created_at);
 
 CREATE TABLE IF NOT EXISTS contests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

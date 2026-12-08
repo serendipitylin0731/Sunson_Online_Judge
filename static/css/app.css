@@ -449,6 +449,9 @@ p { margin: 0 0 10px; }
 .admin-overview-stats .stat { min-width: 0; overflow-wrap: anywhere; }
 .admin-overview-stats a.stat { color: var(--text); }
 .admin-overview-stats a.stat:hover { border-color: var(--primary-line); }
+.admin-overview-chart-head { flex-wrap: wrap; }
+.admin-overview-chart-head .right { flex-wrap: wrap; justify-content: flex-end; }
+.admin-overview-chart-head .select { width: auto; }
 .admin-overview-chart { display: grid; gap: 5px; padding: 10px 16px; }
 .admin-overview-status {
   display: grid; grid-template-columns: 7.5em minmax(0, 1fr) minmax(3em, auto);

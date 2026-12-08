@@ -359,6 +359,7 @@
   App.statusBadge = statusBadge; App.diffBadge = diffBadge; App.timeBadge = timeBadge;
   App.diffOptions = diffOptions; App.tagOptions = tagOptions;
   App.isAdmin = () => !!(App.user && App.user.role === 'admin');
+  App.submissionPeriods = { '1h': '1 小时', '2h': '2 小时', '24h': '24 小时', '3days': '3 天', '7days': '7 天' };
 
   App.setUser = function (u) {
     App.user = u || null;
@@ -401,21 +402,21 @@
     const admin = App.isAdmin();
     const items = [
       { h: '#/', t: '首页', i: 'home', key: 'home' },
-      { h: '#/problems', t: '题库', i: 'list', key: 'problems' },
-      { h: '#/discuss', t: '讨论区', i: 'chat', key: 'discuss' },
-      { h: '#/contests', t: '竞赛', i: 'trophy', key: 'contests' },
+      { sep: '编程' },
       { h: '#/assignments', t: '作业', i: 'clip', key: 'assignments' },
+      { h: '#/contests', t: '竞赛', i: 'trophy', key: 'contests' },
+      { h: '#/problems', t: '题库', i: 'list', key: 'problems' },
       { h: '#/resources', t: '资料', i: 'book', key: 'resources' },
+      { h: '#/discuss', t: '讨论区', i: 'chat', key: 'discuss' },
       { sep: '我的' },
-      { h: '#/points', t: admin ? '学生积分与兑换' : '积分与排行', i: 'coin', key: 'points' },
-      { h: '#/mall', t: '积分商城', i: 'gift', key: 'mall' },
       { h: '#/profile', t: '个人中心', i: 'user', key: 'profile' },
+      { h: '#/mall', t: '积分商城', i: 'gift', key: 'mall' },
     ];
     if (admin) items.push({ sep: '管理' }, { h: '#/admin', t: '管理后台', i: 'shield', key: 'admin' });
 
     const seg = (location.hash || '#/').replace(/^#\/?/, '').split('?')[0].split('/')[0] || 'home';
     const ALIAS = { problem: 'problems', submission: 'submissions', contest: 'contests', assignment: 'assignments' };
-    const cur = admin && seg === 'redemptions' ? 'points' : ALIAS[seg] || seg;
+    const cur = ALIAS[seg] || seg;
     nav.innerHTML = items.map((it) => {
       if (it.sep) return `<div class="nav-group">${it.sep}</div>`;
       const active = it.key === cur || (it.key === 'home' && seg === 'home');
@@ -484,12 +485,18 @@
     [/^\/assignments$/, () => V.assignments()],
     [/^\/assignment\/(\d+)$/, (m) => V.assignment(+m[1])],
     [/^\/resources$/, () => V.resources()],
-    [/^\/points$/, () => V.points()],
+    [/^\/points$/, () => {
+      const requested = App.query.tab;
+      if (requested === 'redemptions' && App.isAdmin()) return App.go('#/mall?tab=redemptions', true);
+      if (requested === 'log' && !App.isAdmin()) return App.go('#/mall?tab=log', true);
+      return App.go('#/mall?tab=rank', true);
+    }],
     [/^\/mall$/, () => V.mall()],
-    [/^\/redemptions$/, () => App.go(App.isAdmin() ? '#/points?tab=redemptions' : '#/profile', true)],
+    [/^\/redemptions$/, () => App.go(App.isAdmin() ? '#/mall?tab=redemptions' : '#/profile', true)],
     [/^\/profile$/, () => V.profile()],
     [/^\/help$/, () => V.help()],
     [/^\/admin$/, () => V.admin()],
+    [/^\/admin\/login-records$/, () => V.adLoginRecords()],
     [/^\/login$/, () => V.login()],
     [/^\/register$/, () => V.register()],
   ];

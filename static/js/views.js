@@ -599,15 +599,25 @@ ${text}</textarea></div>
   };
 
   // ============================================================ 评测列表
-  V.sState = { mine: 0, status: '', keyword: '', page: 1 };
+  V.sState = { scopeKey: '', mine: 0, status: '', keyword: '', page: 1 };
+  let submissionsRequest = 0;
+
+  function submissionScopeParams(query) {
+    const scope = new URLSearchParams();
+    for (const key of ['assignment_id', 'contest_id', 'period']) {
+      if (query[key]) scope.set(key, query[key]);
+    }
+    return scope;
+  }
 
   V.submissions = async function () {
+    const scopeKey = submissionScopeParams(A.query).toString();
+    if (V.sState.scopeKey !== scopeKey) V.sState = { scopeKey, mine: 0, status: '', keyword: '', page: 1 };
     A.setCrumb([{ t: '评测记录' }]);
     const st = V.sState;
-    if (st.mine && !A.user) st.mine = 0;
     view().innerHTML = `
       <div class="page-head">
-        <div><h1>评测记录</h1><p>平台全部提交记录${A.isAdmin() ? '，管理员可查看所有人的代码并重测' : ''}</p></div>
+        <div><h1 id="sTitle">评测记录</h1><p id="sSummary"></p></div>
         <div class="right">
           ${A.user ? `<div class="tabs pill" style="margin:0">
             <button class="tab ${!st.mine ? 'on' : ''}" onclick="V.sSet('mine',0)">全部</button>
@@ -619,7 +629,7 @@ ${text}</textarea></div>
         <div class="filter-bar">
           <select class="select filter-select" aria-label="评测状态筛选" onchange="V.sSet('status',this.value)">
             <option value="">全部状态</option>
-            ${Object.entries({ AC: '通过', WA: '答案错误', TLE: '超时', MLE: '超出内存限制', RE: '运行错误', CE: '语法错误', PD: '等待/评测中' }).map(([k, label]) =>
+            ${Object.entries({ AC: '通过', WA: '答案错误', TLE: '超时', MLE: '超出内存限制', RE: '运行错误', CE: '语法错误', OLE: '输出超限', SE: '系统错误', PD: '等待评测', JD: '评测中' }).map(([k, label]) =>
               `<option value="${k}" ${st.status === k ? 'selected' : ''}>${label}</option>`).join('')}
           </select>
           ${A.isAdmin() ? `<div class="search-box filter-search">${A.icon('search', 15)}
@@ -639,35 +649,64 @@ ${text}</textarea></div>
     const st = V.sState;
     const box = document.getElementById('slist');
     if (!box) return;
+    const request = ++submissionsRequest;
     box.innerHTML = '<div style="padding:40px;text-align:center;color:var(--muted)">加载中…</div>';
-    const qs = new URLSearchParams({ page: st.page, page_size: 25 });
+    const qs = new URLSearchParams(st.scopeKey);
+    qs.set('page', st.page);
+    qs.set('page_size', 25);
     if (st.mine) qs.set('mine', 1);
     if (st.status) qs.set('status', st.status);
     if (st.keyword) qs.set('keyword', st.keyword);
-    const d = await A.get('/api/submissions?' + qs.toString());
+    let d;
+    try {
+      d = await A.get('/api/submissions?' + qs.toString());
+    } catch (e) {
+      if (box.isConnected && request === submissionsRequest) box.innerHTML = emptyBox('评测记录加载失败', e.message);
+      return;
+    }
+    if (!box.isConnected || request !== submissionsRequest) return;
+    const scope = d.scope;
+    const range = A.submissionPeriods[qs.get('period')];
+    const name = scope ? `${scope.title} · 评测记录` : range ? '最近提交' : '评测记录';
+    const description = scope ? `${scope.kind === 'contest' ? '竞赛' : '作业'}评测记录`
+      : range ? '平台提交记录' : '平台全部提交记录';
+    document.getElementById('sTitle').textContent = name;
+    document.getElementById('sSummary').textContent = range ? `${description} · 最近 ${range}` : description;
+    if (scope) {
+      A.setCrumb([{ t: scope.title, href: `#/${scope.kind}/${scope.id}` }, { t: '评测记录' }]);
+    } else if (range && A.isAdmin()) {
+      A.setCrumb([{ t: '概览', href: `#/admin?tab=overview&period=${encodeURIComponent(qs.get('period'))}` }, { t: '最近提交' }]);
+    }
     if (!d.items.length) { box.innerHTML = emptyBox('暂无记录', '', '📭'); return; }
     box.innerHTML = `
       <div class="table-wrap"><table class="tbl">
         <thead><tr><th style="width:70px">#</th><th style="width:130px">状态</th><th>题目</th><th>用户</th>
           <th class="num" style="width:70px">得分</th><th class="num" style="width:90px">耗时</th><th class="num" style="width:140px">提交时间</th></tr></thead>
-        <tbody>${d.items.map((s) => `<tr class="row-link" onclick="App.go('#/submission/${s.id}')">
-          <td class="mono small muted">${s.id}</td>
+        <tbody>${d.items.map((s) => {
+          const href = A.esc(`#/submission/${s.id}${st.scopeKey ? '?' + st.scopeKey : ''}`);
+          return `<tr class="row-link" onclick="App.go('${href}')">
+          <td class="mono small"><a href="${href}" onclick="event.stopPropagation()">${s.id}</a></td>
           <td>${A.statusBadge(s.status)}</td>
           <td><span class="cell-title">${A.esc(s.problem_title)}</span>
-            ${s.contest_title ? `<span class="badge" style="margin-left:6px">比赛</span>` : ''}
+            ${s.contest_id ? `<span class="badge" style="margin-left:6px">比赛</span>` : ''}
             ${s.assignment_id ? `<span class="badge primary" style="margin-left:6px">作业</span>` : ''}</td>
           <td class="small">${A.esc(s.display_name)}</td>
           <td class="num small">${s.score}</td>
           <td class="num">${A.timeBadge(s.time_used)}</td>
           <td class="num small muted">${A.fmtDate(s.created_at)}</td>
-        </tr>`).join('')}</tbody></table></div>
+        </tr>`;
+        }).join('')}</tbody></table></div>
       ${pager(d.total, d.page, d.page_size, 'V.sPage')}`;
   };
 
   // ============================================================ 评测详情
   V.submission = async function (id) {
+    const query = A.query;
+    const route = `/submission/${id}`;
     const s = await A.get('/api/submissions/' + id);
-    A.setCrumb([{ t: '评测记录', href: '#/submissions' }, { t: '#' + s.id }]);
+    if (A.route !== route || A.query !== query) return;
+    const scope = submissionScopeParams(query).toString();
+    A.setCrumb([{ t: '评测记录', href: '#/submissions' + (scope ? '?' + scope : '') }, { t: '#' + s.id }]);
     const cls = { AC: 'v-ac', WA: 'v-wa', TLE: 'v-tle', MLE: 'v-tle', RE: 'v-re' }[s.status] || 'v-ce';
     const big = { AC: '🎉', WA: '❌', TLE: '⏱️', MLE: '⚠️', RE: '💥', CE: '🧩', PD: '⌛', JD: '⌛', SE: '🛠️' }[s.status] || '❔';
     const label = (A.statusBadge(s.status).match(/>([^<]+)</) || [0, s.status])[1];
@@ -724,8 +763,8 @@ ${text}</textarea></div>
         <div class="sticky" style="display:flex;flex-direction:column;gap:16px">
           <div class="card"><div class="card-head"><h3>详情</h3></div>
             <div class="card-body" style="padding:10px 16px 14px">
-              <div class="kv"><span>题目</span><a href="#/problem/${s.problem_id}">${A.esc(s.problem_title)}</a></div>
-              <div class="kv"><span>难度</span>${A.diffBadge(s.difficulty)}</div>
+              <div class="kv"><span>题目</span>${s.difficulty !== null ? `<a href="#/problem/${s.problem_id}">${A.esc(s.problem_title)}</a>` : `<b>${A.esc(s.problem_title)}</b>`}</div>
+              <div class="kv"><span>难度</span>${s.difficulty !== null ? A.diffBadge(s.difficulty) : '—'}</div>
               <div class="kv"><span>提交者</span><b>${A.esc(s.user.display_name)}</b></div>
               <div class="kv"><span>语言</span><b>Python 3</b></div>
               <div class="kv"><span>最长耗时</span><b>${s.time_used} ms</b></div>
@@ -739,7 +778,7 @@ ${text}</textarea></div>
       </div>`;
 
     if (s.status === 'PD' || s.status === 'JD') {
-      setTimeout(() => { if (A.route.startsWith('/submission/')) V.submission(id); }, 1800);
+      setTimeout(() => { if (A.route === route && A.query === query) V.submission(id); }, 1800);
     }
   };
 
@@ -747,8 +786,12 @@ ${text}</textarea></div>
     if (!(await A.confirm('重新评测会清空当前结果并重新运行全部测试点，确定吗？'))) return;
     await A.post('/api/submissions/' + id + '/rejudge');
     A.toast('已加入评测队列');
-    setTimeout(() => V.submission(id), 900);
+    setTimeout(() => { if (A.route === `/submission/${id}`) V.submission(id); }, 900);
   };
+
+  function activitySubmissionLink(kind, id) {
+    return `<a class="btn btn-sm" href="#/submissions?${kind}_id=${id}">评测记录</a>`;
+  }
 
   // ============================================================ 竞赛
   const CSTAT = { upcoming: ['未开始', 'info'], running: ['进行中', 'ok'], ended: ['已结束', ''] };
@@ -784,10 +827,12 @@ ${text}</textarea></div>
               <span>${A.fmtDate(c.start_at)} → ${A.fmtDate(c.end_at)}</span>
               ${c.status === 'running' ? `<span class="right countdown" style="color:var(--amber)" data-cd="${c.end_at}">${A.hms(c.end_at)}</span>` : ''}
             </div>
-            ${isAdmin ? `<div class="flex module-card-actions" onclick="event.stopPropagation()">
+            ${isAdmin || (c.visible && c.status !== 'upcoming') ? `<div class="flex module-card-actions" onclick="event.stopPropagation()">
+              ${activitySubmissionLink('contest', c.id)}
+              ${isAdmin ? `
               <button type="button" class="btn btn-sm" onclick="V.adminEditContest(${c.id})">编辑</button>
               <a class="btn btn-sm" href="/api/admin/export/grades?scope=contest&amp;id=${c.id}">导出排名</a>
-              <button type="button" class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelContest(${c.id})">删除</button>
+              <button type="button" class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelContest(${c.id})">删除</button>` : ''}
             </div>` : ''}
           </div>
         </div>`;
@@ -816,9 +861,10 @@ ${text}</textarea></div>
             ${c.status === 'running' ? `<span class="countdown" style="color:var(--amber)">剩余 <span data-cd="${c.end_at}">${A.hms(c.end_at)}</span></span>` : ''}
             ${c.status === 'upcoming' ? `<span>距开始 ${A.remain(c.start_at)}</span>` : ''}
           </div>
-          <div class="flex" style="margin-top:16px">
+          <div class="flex" style="margin-top:16px;flex-wrap:wrap">
             <button class="btn btn-primary" onclick="V.joinContest(${c.id})" ${c.joined ? 'disabled' : ''}>
               ${c.joined ? '✓ 已报名' : '报名参赛'}</button>
+            ${A.isAdmin() || (c.visible && c.started) ? activitySubmissionLink('contest', c.id) : ''}
             ${A.isAdmin() ? `<button class="btn" onclick="V.adminEditContest(${c.id})">编辑竞赛</button>` : ''}
           </div>
         </div>
@@ -976,11 +1022,13 @@ ${text}</textarea></div>
             <h3 style="font-size:16px;margin-bottom:6px">${A.esc(a.title)}</h3>
             <p class="small muted" style="margin:0 0 12px">截止 ${A.fmtDate(a.end_at)}</p>
             ${assignmentTimer(a)}
-            ${isAdmin ? `<div class="flex module-card-actions" onclick="event.stopPropagation()">
+            <div class="flex module-card-actions" onclick="event.stopPropagation()">
+              ${activitySubmissionLink('assignment', a.id)}
+              ${isAdmin ? `
               <button type="button" class="btn btn-sm" onclick="V.adminEditAssignment(${a.id})">编辑</button>
               <a class="btn btn-sm" href="/api/admin/export/grades?scope=assignment&amp;id=${a.id}">导出成绩</a>
-              <button type="button" class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelAssignment(${a.id})">删除</button>
-            </div>` : ''}
+              <button type="button" class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelAssignment(${a.id})">删除</button>` : ''}
+            </div>
           </div>
         </div>`;
       }).join('')}</div>` : `<div class="card"><div class="card-body">${emptyBox('暂无作业', '老师还没布置作业', '📚')}</div></div>`}`;
@@ -1006,7 +1054,10 @@ ${text}</textarea></div>
           <h1 style="font-size:21px;margin-bottom:8px">${A.esc(a.title)}</h1>
           <div class="flex small muted" style="gap:16px;flex-wrap:wrap">
             <span>${A.icon('clock', 14)} 截止 ${A.fmtDate(a.end_at)}</span>
-            ${A.isAdmin() ? `<span class="right"><button class="btn btn-sm" onclick="V.adminEditAssignment(${a.id})">编辑作业</button></span>` : ''}
+            <span class="right flex" style="flex-wrap:wrap">
+              ${activitySubmissionLink('assignment', a.id)}
+              ${A.isAdmin() ? `<button class="btn btn-sm" onclick="V.adminEditAssignment(${a.id})">编辑作业</button>` : ''}
+            </span>
           </div>
           <div class="assignment-detail-timer">${assignmentTimer(a)}</div>
         </div>

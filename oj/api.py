@@ -54,6 +54,14 @@ def need(cond, msg, code=400):
         raise ApiError(msg, code)
 
 
+SUBMISSION_PERIOD_MINUTES = {'1h': 60, '2h': 120, '24h': 1440, '3days': 4320, '7days': 10080}
+
+
+def submission_period_start(period):
+    need(period in SUBMISSION_PERIOD_MINUTES, '评测记录时间范围无效')
+    return db.now_str(time.time() - SUBMISSION_PERIOD_MINUTES[period] * 60)
+
+
 def pagination(query, max_size):
     def positive_int(key, default):
         value = query.get(key, default)
@@ -739,6 +747,9 @@ def api_submit(req):
             a = db.one(conn.execute('SELECT * FROM assignments WHERE id=?', (aid,)))
             need(a, '作业不存在', 404)
             need(can_see_assignment(conn, a, req.user), '这份作业没有下发给你的班级', 403)
+            need(db.one(conn.execute(
+                'SELECT id FROM assignment_problems WHERE assignment_id=? AND problem_id=?', (aid, pid))),
+                '该题目不属于这份作业')
         cur = conn.execute(
             'INSERT INTO submissions(user_id,problem_id,contest_id,assignment_id,lang,code,status,created_at,'
             'blank_response,template_version) '
@@ -759,22 +770,25 @@ def api_submissions(req):
     name = _visible_name(is_admin)
     page, size = pagination(q, 100)
     where, params = [], []
+    identifiers = {}
     if q.get('mine') == '1':
-        need(req.user, '请先登录', 401)
         where.append('s.user_id=?')
         params.append(req.user['id'])
-    if q.get('user_id'):
-        where.append('s.user_id=?')
-        params.append(int(q['user_id']))
-    if q.get('problem_id'):
-        where.append('s.problem_id=?')
-        params.append(int(q['problem_id']))
-    if q.get('contest_id'):
-        where.append('s.contest_id=?')
-        params.append(int(q['contest_id']))
-    if q.get('assignment_id'):
-        where.append('s.assignment_id=?')
-        params.append(int(q['assignment_id']))
+    for key in ('user_id', 'problem_id', 'contest_id', 'assignment_id'):
+        if not q.get(key):
+            continue
+        try:
+            number = int(q[key])
+        except ValueError:
+            raise ApiError('%s 必须为正整数' % key) from None
+        need(0 < number <= 2**63 - 1, '%s 超出范围' % key)
+        identifiers[key] = number
+        where.append(f's.{key}=?')
+        params.append(number)
+    period = q.get('period')
+    if period:
+        where.append('s.created_at>=?')
+        params.append(submission_period_start(period))
     if q.get('status'):
         where.append('s.status=?')
         params.append(q['status'])
@@ -784,17 +798,30 @@ def api_submissions(req):
         params += ['%' + q['keyword'] + '%'] * (3 if is_admin else 1)
     sql_where = ('WHERE ' + ' AND '.join(where)) if where else ''
     with db.get_conn() as conn:
+        scope = None
+        if 'contest_id' in identifiers:
+            contest = db.one(conn.execute('SELECT id,title,visible,start_at FROM contests WHERE id=?',
+                                          (identifiers['contest_id'],)))
+            need(contest and (contest['visible'] or is_admin), '竞赛不存在', 404)
+            need(is_admin or contest['start_at'] <= db.now_str(), '竞赛开始后可查看评测记录', 403)
+            scope = {'kind': 'contest', 'id': contest['id'], 'title': contest['title']}
+        if 'assignment_id' in identifiers:
+            assignment = db.one(conn.execute('SELECT id,title,visible,class_ids FROM assignments WHERE id=?',
+                                             (identifiers['assignment_id'],)))
+            need(assignment, '作业不存在', 404)
+            need(can_see_assignment(conn, assignment, req.user), '这份作业没有下发给你的班级', 403)
+            scope = {'kind': 'assignment', 'id': assignment['id'], 'title': assignment['title']}
         total = db.one(conn.execute(
             'SELECT COUNT(*) c FROM submissions s JOIN users u ON u.id=s.user_id ' + sql_where, params))['c']
         items = db.rows(conn.execute(
             'SELECT s.id,s.user_id,s.problem_id,s.contest_id,s.assignment_id,s.status,s.score,'
             f's.time_used,s.created_at, {name} AS display_name, {_visible_login_id(is_admin)} AS username, '
-            'p.title AS problem_title, '
+            "COALESCE(p.title, 'P' || s.problem_id || '（题目已删除）') AS problem_title, "
             'p.difficulty, c.title AS contest_title '
             'FROM submissions s JOIN users u ON u.id=s.user_id '
-            'JOIN problems p ON p.id=s.problem_id LEFT JOIN contests c ON c.id=s.contest_id '
+            'LEFT JOIN problems p ON p.id=s.problem_id LEFT JOIN contests c ON c.id=s.contest_id '
             + sql_where + ' ORDER BY s.id DESC LIMIT ? OFFSET ?', params + [size, (page - 1) * size]))
-        return {'total': total, 'page': page, 'page_size': size, 'items': items}
+        return {'total': total, 'page': page, 'page_size': size, 'items': items, 'scope': scope}
 
 
 @route('GET', r'/api/submissions/(\d+)', auth='user')
@@ -805,9 +832,9 @@ def api_submission_detail(req):
     with db.get_conn() as conn:
         s = db.one(conn.execute(
             f'SELECT s.*, {name} AS display_name, {_visible_login_id(is_admin)} AS username, '
-            'p.title AS problem_title, p.difficulty, '
+            "COALESCE(p.title, 'P' || s.problem_id || '（题目已删除）') AS problem_title, p.difficulty, "
             'c.title AS contest_title FROM submissions s '
-            'JOIN users u ON u.id=s.user_id JOIN problems p ON p.id=s.problem_id '
+            'JOIN users u ON u.id=s.user_id LEFT JOIN problems p ON p.id=s.problem_id '
             'LEFT JOIN contests c ON c.id=s.contest_id WHERE s.id=?', (sid,)))
         need(s, '记录不存在', 404)
         is_owner = req.user and req.user['id'] == s['user_id']
@@ -1566,6 +1593,8 @@ def api_redeem_handle(req):
 # =====================================================================
 @route('GET', r'/api/admin/overview', auth='admin')
 def api_admin_overview(req):
+    period = req.query.get('period', '24h')
+    start = submission_period_start(period)
     with db.get_conn() as conn:
         s = {
             'users': db.one(conn.execute('SELECT COUNT(*) c FROM users'))['c'],
@@ -1582,15 +1611,12 @@ def api_admin_overview(req):
             'pending_redemptions': db.one(conn.execute(
                 "SELECT COUNT(*) c FROM redemptions WHERE status='pending'"))['c'],
         }
-        recent = db.rows(conn.execute(
-            f'SELECT s.id,s.status,s.score,s.created_at,{_visible_name(True)} AS display_name,p.title AS problem_title '
-            'FROM submissions s JOIN users u ON u.id=s.user_id JOIN problems p ON p.id=s.problem_id '
-            'ORDER BY s.id DESC LIMIT 12'))
         by_status = db.rows(conn.execute(
-            'SELECT status, COUNT(*) c FROM submissions GROUP BY status ORDER BY c DESC'))
+            'SELECT status, COUNT(*) c FROM submissions WHERE created_at >= ? '
+            'GROUP BY status ORDER BY c DESC, status', (start,)))
         adm = db.one(conn.execute("SELECT password FROM users WHERE username='admin'"))
         admin_default = bool(adm) and db.verify_password('admin123', adm['password'])
-        return {'stats': s, 'recent': recent, 'by_status': by_status,
+        return {'stats': s, 'period': period, 'by_status': by_status,
                 'admin_default_password': admin_default}
 
 
