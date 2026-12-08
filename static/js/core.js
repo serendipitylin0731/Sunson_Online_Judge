@@ -409,20 +409,18 @@
       { sep: '我的' },
       { h: '#/points', t: '积分与排行', i: 'coin', key: 'points' },
       { h: '#/mall', t: '积分商城', i: 'gift', key: 'mall' },
+      { h: '#/profile', t: '个人中心', i: 'user', key: 'profile' },
     ];
+    if (admin) items.push({ sep: '管理' }, { h: '#/admin', t: '管理后台', i: 'shield', key: 'admin' });
 
     const seg = (location.hash || '#/').replace(/^#\/?/, '').split('?')[0].split('/')[0] || 'home';
     const ALIAS = { problem: 'problems', submission: 'submissions', contest: 'contests', assignment: 'assignments' };
     const cur = admin && seg === 'redemptions' ? 'profile' : ALIAS[seg] || seg;
-    const renderItem = (it) => {
+    nav.innerHTML = items.map((it) => {
       if (it.sep) return `<div class="nav-group">${it.sep}</div>`;
       const active = it.key === cur || (it.key === 'home' && seg === 'home');
       return `<a class="nav-item${active ? ' active' : ''}" href="${it.h}" aria-label="${it.t}" title="${it.t}">${icon(it.i, 17)}<span>${it.t}</span></a>`;
-    };
-    const profile = renderItem({ h: '#/profile', t: '个人中心', i: 'user', key: 'profile' });
-    const accountLinks = admin ? `<div class="nav-group">管理</div><div class="admin-nav">
-      ${renderItem({ h: '#/admin', t: '管理后台', i: 'shield', key: 'admin' })}${profile}</div>` : profile;
-    nav.innerHTML = items.map(renderItem).join('') + accountLinks;
+    }).join('');
 
     const help = document.getElementById('sidebarHelp');
     help.classList.toggle('active', cur === 'help');
