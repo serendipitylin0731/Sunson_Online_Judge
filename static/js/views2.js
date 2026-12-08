@@ -969,6 +969,67 @@
   V._ukw = '';
   V._uclass = '';
 
+  function chooseUserAction(user, trigger) {
+    const { id, role, status, uid, real_name: realName, display_name: displayName } = user;
+    const name = realName || displayName;
+    const actions = [];
+    if (role === 'user') actions.push({ label: '调积分', run: () => V.adAdjust(id, name) });
+    actions.push({ label: '重置密码', run: () => V.adResetPw(id) });
+    if (role === 'user' && !uid) actions.push({ label: '补录 UID', run: () => V.adSetUid(id, !realName) });
+    if (role === 'user') {
+      actions.push({ label: '设为管理员', run: () => V.adUserAct(id, 'set_role', 'admin') });
+    } else if (id !== A.user.id) {
+      actions.push({ label: '降为学生', run: () => V.adUserAct(id, 'set_role', 'user') });
+    }
+    if (status === 'banned') {
+      actions.push({ label: '解封', run: () => V.adUserAct(id, 'unban') });
+    } else if (role === 'user') {
+      actions.push({ label: '封禁', danger: true, run: () => V.adUserAct(id, 'ban') });
+    }
+
+    const modal = A.modal({
+      title: `操作 · ${name}`,
+      size: 'sm',
+      body: `<p class="small muted">${uid ? 'UID' : '登录标识'} ${A.esc(user.username)}</p>
+        <div class="user-actions">${actions.map(({ label, danger }) => `
+          <button type="button" class="btn${danger ? ' btn-danger' : ''}">${label}</button>`).join('')}</div>`,
+      footer: null,
+    });
+    const heading = modal.querySelector('.modal-head h3');
+    heading.id = 'userActionTitle';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-labelledby', heading.id);
+    const close = modal.querySelector('.modal-head button');
+    const options = modal.querySelectorAll('.user-actions button');
+    const last = options[options.length - 1];
+    const closeChooser = () => {
+      A.closeModal();
+      trigger.focus({ preventScroll: true });
+    };
+    close.onclick = closeChooser;
+    modal.parentElement.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) trigger.focus({ preventScroll: true });
+    });
+    modal.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeChooser();
+      } else if (e.key === 'Tab' && e.shiftKey && document.activeElement === close) {
+        e.preventDefault();
+        last.focus();
+      } else if (e.key === 'Tab' && !e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        close.focus();
+      }
+    });
+    options.forEach((button, i) => button.addEventListener('click', () => {
+      closeChooser();
+      actions[i].run();
+    }));
+    options[0].focus();
+  }
+
   V.adUsers = async function () {
     const kw = V._ukw || '';
     const cid = V._uclass || '';
@@ -1013,7 +1074,6 @@
               aria-label="搜索用户" value="${A.esc(kw)}"
               onkeydown="if(event.key==='Enter')V.adSearchUser(this.value)">
             <a class="btn btn-sm" href="/api/admin/export/grades?scope=overall">导出总成绩</a>
-            <a class="btn btn-sm" href="#/mall?tab=rank">学生积分排行</a>
             <button class="btn btn-sm" onclick="V.importUsers()">批量导入学生</button>
           </div></div>
 
@@ -1036,7 +1096,7 @@
             <th>用户</th><th style="width:110px">角色</th><th style="width:100px">状态</th>
             <th style="width:150px">班级</th>
             <th class="num" style="width:70px">通过</th><th class="num" style="width:70px">积分</th>
-            <th style="width:140px">注册时间</th><th style="width:300px"></th></tr></thead>
+            <th style="width:140px">注册时间</th><th style="width:84px" class="num">操作</th></tr></thead>
           <tbody>${list.map((u) => `<tr>
             <td class="center"><input type="checkbox" class="usel" data-id="${u.id}"
               ${V._usel.has(u.id) ? 'checked' : ''} ${u.role === 'admin' ? 'disabled title="管理员账号不参与批量操作"' : ''}
@@ -1054,18 +1114,13 @@
             <td class="num">${u.role === 'admin' ? '—' : `<b style="color:var(--amber)">${u.points}</b>`}</td>
             <td class="small muted">${A.fmtDate(u.created_at)}</td>
             <td class="num">
-              ${u.role === 'user' ? `<button class="btn btn-sm btn-ghost" data-name="${A.esc(u.real_name || u.display_name)}"
-                onclick="V.adAdjust(${u.id}, this.dataset.name)">调积分</button>` : ''}
-              <button class="btn btn-sm btn-ghost" onclick="V.adResetPw(${u.id})">重置密码</button>
-              ${u.role === 'user' && !u.uid ? `<button class="btn btn-sm btn-ghost" onclick="V.adSetUid(${u.id}, ${!u.real_name})">补录 UID</button>` : ''}
-              ${u.role === 'admin'
-                ? (u.id !== A.user.id ? `<button class="btn btn-sm btn-ghost" onclick="V.adUserAct(${u.id},'set_role','user')">降为学生</button>` : '')
-                : `<button class="btn btn-sm btn-ghost" onclick="V.adUserAct(${u.id},'set_role','admin')">设为管理员</button>`}
-              ${u.status === 'banned'
-                ? `<button class="btn btn-sm btn-ghost" onclick="V.adUserAct(${u.id},'unban')">解封</button>`
-                : (u.role !== 'admin' ? `<button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adUserAct(${u.id},'ban')">封禁</button>` : '')}
+              <button type="button" class="btn btn-sm" data-user-actions="${u.id}"
+                aria-haspopup="dialog" aria-label="账号操作 ${A.esc(u.real_name || u.display_name)}">操作</button>
             </td></tr>`).join('')}</tbody></table></div>
       </div>`;
+    box.querySelectorAll('[data-user-actions]').forEach((button, index) => {
+      button.addEventListener('click', () => chooseUserAction(list[index], button));
+    });
   };
 
   V.adSearchUser = function (kw) {
@@ -1759,7 +1814,7 @@
           <label class="label" for="impClassName">班级名称</label>
           <input class="input" id="impClassName" name="class_name" maxlength="30" required placeholder="例如：高一（1）班">
           <div class="hint">已有同名班级时追加成员。UID 和姓名匹配的学生直接加入班级。</div>
-        </div>` : '<p class="hint">UID 和姓名匹配的已有账号会跳过。旧账号可在用户列表中补录 UID。</p>'}
+        </div>` : '<p class="hint">UID 和姓名匹配的已有账号会跳过。旧账号可在用户列表点击「操作 → 补录 UID」。</p>'}
         <div class="field">
           <label class="label" for="impFile">学生名单（Excel 或 CSV）</label>
           <input class="input" type="file" id="impFile" name="file" accept=".xlsx,.csv" required>

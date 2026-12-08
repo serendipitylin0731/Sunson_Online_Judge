@@ -367,6 +367,8 @@ p { margin: 0 0 10px; }
 .filter-search { flex: 1 1 190px; min-width: 0; max-width: 320px; }
 .user-list-head { flex-wrap: wrap; }
 .user-list-head .filter-bar { margin-left: auto; justify-content: flex-end; }
+.user-actions { display: grid; gap: 8px; }
+.user-actions .btn { justify-content: flex-start; }
 
 /* ---------------- 卡片 ---------------- */
 .card {
