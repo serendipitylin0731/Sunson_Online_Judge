@@ -361,7 +361,8 @@ def site_meta(conn, signed_in):
         'accepted': db.one(conn.execute("SELECT COUNT(*) c FROM submissions WHERE status='AC'"))['c'],
     }
     anns = db.rows(conn.execute(
-        'SELECT id,title,content,pinned,created_at FROM announcements ORDER BY pinned DESC, id DESC LIMIT 6'))
+        'SELECT id,title,content,pinned,created_at FROM announcements WHERE show_on_home=1 '
+        'ORDER BY pinned DESC, id DESC LIMIT 6'))
     tags = _problem_tags(conn)
     groups = {}
     for tag in tags:
@@ -2784,13 +2785,34 @@ def _safe_filename(name):
 
 
 # ---------- 公告 & 设置
+@route('GET', r'/api/admin/announcements', auth='admin')
+def api_admin_ann_list(req):
+    with db.get_conn() as conn:
+        return db.rows(conn.execute(
+            'SELECT id,title,content,pinned,show_on_home,created_at FROM announcements ORDER BY pinned DESC, id DESC'))
+
+
 @route('POST', r'/api/admin/announcements', auth='admin')
 def api_admin_ann_create(req):
     title = (req.body.get('title') or '').strip()
     need(title, '请填写公告标题')
+    show_on_home = req.body.get('show_on_home', True)
+    need(isinstance(show_on_home, bool), '请选择是否在首页显示')
     with db.get_conn() as conn:
-        conn.execute('INSERT INTO announcements(title,content,pinned,created_at) VALUES(?,?,?,?)',
-                     (title, req.body.get('content') or '', 1 if req.body.get('pinned') else 0, db.now_str()))
+        conn.execute('INSERT INTO announcements(title,content,pinned,show_on_home,created_at) VALUES(?,?,?,?,?)',
+                     (title, req.body.get('content') or '', int(bool(req.body.get('pinned'))),
+                      int(show_on_home), db.now_str()))
+        return {'ok': True}
+
+
+@route('PUT', r'/api/admin/announcements/(\d+)/visibility', auth='admin')
+def api_admin_ann_visibility(req):
+    show_on_home = req.body.get('show_on_home')
+    need(isinstance(show_on_home, bool), '请选择是否在首页显示')
+    with db.get_conn() as conn:
+        updated = conn.execute('UPDATE announcements SET show_on_home=? WHERE id=?',
+                               (int(show_on_home), int(req.params[0])))
+        need(updated.rowcount, '公告不存在', 404)
         return {'ok': True}
 
 

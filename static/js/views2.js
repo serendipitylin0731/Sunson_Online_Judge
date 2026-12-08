@@ -2268,11 +2268,14 @@
 
   // ---------- 设置
   V.adSettings = async function () {
+    const box = document.getElementById('adBody');
     const meta = await A.refreshMeta();
-    const [full, sec] = await Promise.all([
+    const [full, sec, announcements] = await Promise.all([
       A.get('/api/admin/settings'),
       A.get('/api/admin/security/login').catch(() => null),
+      A.get('/api/admin/announcements'),
     ]);
+    if (!box?.isConnected || A.route !== '/admin' || V.adminTab !== 'settings') return;
     const s = meta.settings;
     const lg = (sec && sec.rules) || { on: true, ip_limit: 10, user_limit: 5, lock: 600 };
     const locked = [].concat(
@@ -2288,7 +2291,6 @@
         <input class="input input-sm" id="${id}" style="width:90px" type="number"
           min="0" max="${max}" step="1" required value="${A.esc(points)}">
       </label>`;
-    const box = document.getElementById('adBody');
     box.innerHTML = `
       <div class="grid grid-2">
         <div class="card"><div class="card-head"><h3>站点设置</h3></div>
@@ -2397,14 +2399,18 @@
       <div class="card" style="margin-top:18px"><div class="card-head"><h3>公告管理</h3>
         <div class="right"><button class="btn btn-sm btn-primary" onclick="V.adNewAnn()">+ 发布公告</button></div></div>
         <div class="card-body" style="padding-top:8px">
-          ${meta.announcements.map((a) => `<div class="list-item">
+          ${announcements.map((a) => `<div class="list-item" style="flex-wrap:wrap">
             <div class="ico">${a.pinned ? '📢' : '📄'}</div>
             <div style="min-width:0;flex:1">
-              <div class="ann-title">${A.esc(a.title)} ${a.pinned ? '<span class="badge primary">置顶</span>' : ''}</div>
+              <div class="ann-title">${A.esc(a.title)} ${a.pinned ? '<span class="badge primary">置顶</span>' : ''}
+                <span class="badge ${a.show_on_home ? 'ok' : ''}">${a.show_on_home ? '首页显示' : '首页隐藏'}</span></div>
               <div class="ann-body md">${A.md((a.content || '').slice(0, 160))}</div>
               <div class="small muted">${A.fmtDate(a.created_at)}</div>
             </div>
-            <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelAnn(${a.id})">删除</button>
+            <div class="flex" style="flex-wrap:wrap">
+              <button type="button" class="btn btn-sm" onclick="V.adSetAnnHome(${a.id}, ${!a.show_on_home}, this)">${a.show_on_home ? '从首页隐藏' : '在首页显示'}</button>
+              <button type="button" class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelAnn(${a.id})">删除</button>
+            </div>
           </div>`).join('') || emptyBox('暂无公告')}
         </div></div>`;
   };
@@ -2478,7 +2484,10 @@
           <input class="input" id="anTitle" placeholder="公告标题"></div>
         <div class="field"><label class="label">内容（支持 Markdown）</label>
           <textarea class="textarea" id="anBody" rows="6"></textarea></div>
-        <label class="check"><input type="checkbox" id="anPin"> 置顶显示</label>`,
+        <div class="flex" style="flex-wrap:wrap">
+          <label class="check"><input type="checkbox" id="anShowOnHome" checked> 在首页显示</label>
+          <label class="check"><input type="checkbox" id="anPin"> 置顶</label>
+        </div>`,
       footer: `<button class="btn" onclick="App.closeModal()">取消</button>
         <button class="btn btn-primary" onclick="V.adSaveAnn()">发布</button>`,
     });
@@ -2490,14 +2499,36 @@
         title: document.getElementById('anTitle').value.trim(),
         content: document.getElementById('anBody').value,
         pinned: document.getElementById('anPin').checked,
+        show_on_home: document.getElementById('anShowOnHome').checked,
       });
-      A.closeModal(); await A.refreshMeta(); A.toast('公告已发布'); V.adSettings();
+      A.closeModal();
+      A.toast('公告已发布');
+      await refreshAnnouncementSettings();
     } catch (e) { A.toast(e.message, 'err'); }
+  };
+
+  async function refreshAnnouncementSettings() {
+    if (A.route === '/admin' && V.adminTab === 'settings') return V.adSettings();
+    await A.refreshMeta();
+    if (A.route === '/') await A.rerender();
+  }
+
+  V.adSetAnnHome = async function (id, showOnHome, button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      await A.put(`/api/admin/announcements/${id}/visibility`, { show_on_home: showOnHome });
+      A.toast(showOnHome ? '公告已在首页显示' : '公告已从首页隐藏');
+      await refreshAnnouncementSettings();
+    } catch (e) { A.toast(e.message, 'err'); }
+    finally { button.disabled = false; }
   };
 
   V.adDelAnn = async function (id) {
     if (!(await A.confirm('确定删除这条公告吗？', { danger: true }))) return;
-    await A.del('/api/admin/announcements/' + id);
-    await A.refreshMeta(); V.adSettings();
+    try {
+      await A.del('/api/admin/announcements/' + id);
+      await refreshAnnouncementSettings();
+    } catch (e) { A.toast(e.message, 'err'); }
   };
 })();

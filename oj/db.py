@@ -354,6 +354,7 @@ CREATE TABLE IF NOT EXISTS announcements (
     title TEXT NOT NULL,
     content TEXT DEFAULT '',
     pinned INTEGER NOT NULL DEFAULT 0,
+    show_on_home INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
 
@@ -407,6 +408,7 @@ MIGRATIONS = [
     ('users', 'uid', 'ALTER TABLE users ADD COLUMN uid TEXT'),
     ('assignments', 'updated_at', "ALTER TABLE assignments ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
     ('contests', 'updated_at', "ALTER TABLE contests ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
+    ('announcements', 'show_on_home', 'ALTER TABLE announcements ADD COLUMN show_on_home INTEGER NOT NULL DEFAULT 1'),
 ]
 
 DEMO_IOI_TITLE = '周末提高赛：筛法与递推'
