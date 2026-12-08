@@ -11,18 +11,20 @@
       ${sub ? `<p>${A.esc(sub)}</p>` : ''}</div>`;
   }
 
-  function pager(total, page, size, fn, jump = false) {
+  function pager(total, page, size, fn, direct = false) {
     const pages = Math.max(1, Math.ceil(total / size));
     if (pages <= 1) return `<div class="pager"><span class="info">共 ${total} 条</span></div>`;
     let btns = '';
     const start = Math.max(1, page - 2), end = Math.min(pages, start + 4);
     for (let i = start; i <= end; i++) btns += `<button class="${i === page ? 'on' : ''}" onclick="${fn}(${i})">${i}</button>`;
     return `<div class="pager">
+      ${direct ? `<button type="button" ${page <= 1 ? 'disabled' : ''} onclick="${fn}(1)">首页</button>` : ''}
       <button ${page <= 1 ? 'disabled' : ''} onclick="${fn}(${page - 1})">上一页</button>
       ${btns}
       <button ${page >= pages ? 'disabled' : ''} onclick="${fn}(${page + 1})">下一页</button>
-      <span class="info">共 ${total} 条${jump ? ` · ${pages} 页` : ''}</span>
-      ${jump ? `<form class="pager-jump" onsubmit="event.preventDefault(); ${fn}(this.elements.page.valueAsNumber)">
+      ${direct ? `<button type="button" ${page >= pages ? 'disabled' : ''} onclick="${fn}(${pages})">尾页</button>` : ''}
+      <span class="info">共 ${total} 条${direct ? ` · ${pages} 页` : ''}</span>
+      ${direct ? `<form class="pager-jump" onsubmit="event.preventDefault(); ${fn}(this.elements.page.valueAsNumber)">
         <input class="input input-sm" name="page" type="number" inputmode="numeric" min="1" max="${pages}" step="1"
           value="${page}" aria-label="目标页码" required>
         <button type="submit">跳转</button>
@@ -273,10 +275,7 @@
                 ${p.editor ? '<span class="badge info">代码填空 / 局部实现</span>' : ''}
               </div>
             </div>
-            <div class="right flex">
-              ${A.isAdmin() ? `<button class="btn btn-sm" onclick="V.adminEditProblem(${p.id})">编辑题目</button>` : ''}
-              <button class="btn btn-primary" onclick="V.expandProblemEditor()">打开IDE</button>
-            </div>
+            ${A.isAdmin() ? `<div class="right"><button class="btn btn-sm" onclick="V.adminEditProblem(${p.id})">编辑题目</button></div>` : ''}
           </div>
           <div class="tabs" id="problemTabs">
             <button class="tab" data-tab="desc" onclick="V.switchTab('desc')">题目描述</button>
@@ -287,8 +286,11 @@
           <div class="card-body" id="pTab"></div>
         </section>
         <section class="card problem-code-panel" id="problemCodePanel">
-          <div class="card-head"><h3>代码编辑</h3>
-            <button class="btn btn-sm right" onclick="V.collapseProblemEditor()">收起</button>
+          <div class="card-head problem-editor-head">
+            <h3>代码编辑</h3>
+            ${p.editor
+              ? '<button type="button" class="btn btn-sm right" id="resetTemplate">恢复起始代码</button>'
+              : '<button type="button" class="btn btn-sm right" onclick="V.clearCode()">清空</button>'}
           </div>
           <div class="card-body" id="problemEditor"></div>
         </section>
@@ -299,18 +301,17 @@
     V.switchTab('submit');
   };
 
-  V.expandProblemEditor = function () {
-    const panel = document.getElementById('problemCodePanel');
-    if (!panel) return;
-    panel.hidden = false;
-    document.getElementById('problemWorkspace').classList.remove('editor-closed');
-    panel.querySelector('textarea, input[data-region]')?.focus();
-  };
-
-  V.collapseProblemEditor = function () {
-    document.getElementById('problemCodePanel').hidden = true;
-    document.getElementById('problemWorkspace').classList.add('editor-closed');
-  };
+  function editorSubmitActions(problem) {
+    return `<div class="flex editor-submit-actions">
+      <div class="small muted editor-limits">
+        <span>时间限制 ${problem.time_limit} ms</span><span>内存限制 ${problem.memory_limit} MB</span>
+      </div>
+      <div class="right flex editor-submit-controls">
+        <span class="small muted editor-submit-shortcut">Ctrl + Enter 提交</span>
+        <button type="button" class="btn btn-primary" id="submitBtn" onclick="V.doSubmit()">提交评测</button>
+      </div>
+    </div>`;
+  }
 
   V.switchTab = function (t) {
     const p = V._problem;
@@ -339,7 +340,7 @@
         ${A.md(p.output_desc)}
         <h3 style="font-size:15px">样例</h3>
         ${(p.samples || []).map((s, i) => `
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+          <div class="problem-sample">
             <div><div class="small muted" style="margin-bottom:5px">输入 #${i + 1}</div>
               <pre class="code" id="si${i}" style="min-height:46px">${A.esc(s.input)}</pre></div>
             <div><div class="small muted" style="margin-bottom:5px">输出 #${i + 1}</div>
@@ -363,26 +364,13 @@
       const draft = localStorage.getItem('oj_draft_' + p.id) || '';
       box.innerHTML = `
         <div class="editor">
-          <div class="editor-bar">
-            <span class="lang">Python 3</span>
-            <span>main.py</span>
-            <div class="right">
-              <button class="btn btn-sm btn-ghost" onclick="V.clearCode()">清空</button>
-              <span class="small">Ctrl + Enter 提交</span>
-            </div>
-          </div>
           <div class="editor-body">
             <div class="editor-gutter"></div>
             <div class="code-layer"><pre class="code-highlight" aria-hidden="true"></pre>
-            <textarea class="editor-area" wrap="off" aria-label="Python 代码" spellcheck="false" placeholder="# 在这里写你的 Python 3 代码"></textarea></div>
+            <textarea class="editor-area" wrap="off" aria-label="Python 代码" spellcheck="false" placeholder="# 在这里写代码"></textarea></div>
           </div>
         </div>
-        <div class="flex" style="margin-top:14px">
-          <span class="small muted">${p.score_mode === 'blanks' ? p.testcase_count + ' 个填空' : '时间限制 ' + p.time_limit + 'ms · ' + p.testcase_count + ' 个测试点'}</span>
-          <div class="right flex">
-                        <button class="btn btn-primary" id="submitBtn" onclick="V.doSubmit()">提交评测</button>
-          </div>
-        </div>`;
+        ${editorSubmitActions(p)}`;
       const ta = V.mountEditor(box, draft);
       ta.addEventListener('input', () => localStorage.setItem('oj_draft_' + p.id, ta.value));
     }
@@ -493,8 +481,9 @@
       const i = index++;
       const text = A.esc(typeof saved[i] === 'string' ? saved[i] : part.text || '');
       if (part.kind === 'blank') {
-        line += `<input class="input template-blank" data-region type="text" spellcheck="false"
-          aria-label="第 ${i + 1} 处填空" placeholder="填空 ${i + 1}" value="${text}">`;
+        line += `<span class="template-blank-wrap" data-answer="${text}"><input class="input template-blank"
+          data-region type="text" size="1" spellcheck="false" aria-label="第 ${i + 1} 处填空"
+          placeholder="填空 ${i + 1}" value="${text}"></span>`;
       } else {
         if (line) flushLine();
         const indent = Math.min(part.indent.replace(/\t/g, '    ').length, 12);
@@ -509,36 +498,28 @@ ${text}</textarea></div>
     if (line) flushLine();
     box.innerHTML = `
       <div class="editor">
-        <div class="editor-bar">
-          <span class="lang">Python 3</span><span>main.py</span>
-          <div class="right">
-            <button type="button" class="btn btn-sm btn-ghost" id="resetTemplate">恢复起始代码</button>
-          </div>
-        </div>
         <div class="template-code">${html.join('')}</div>
       </div>
       <div class="hint">只填写可编辑区域。自由编辑区的基础缩进由系统补齐。</div>
-      <div class="flex" style="margin-top:14px">
-        <span class="small muted">${p.score_mode === 'blanks' ? p.testcase_count + ' 个填空' : '时间限制 ' + p.time_limit + 'ms · ' + p.testcase_count + ' 个测试点'}</span>
-        <div class="right flex">
-                    <button class="btn btn-primary" id="submitBtn" onclick="V.doSubmit()">提交评测</button>
-        </div>
-      </div>`;
+      ${editorSubmitActions(p)}`;
     function save() {
       const answers = Array.from(box.querySelectorAll('[data-region]'), (field) => field.value);
       try { localStorage.setItem(key, JSON.stringify({ version: p.editor.version, answers })); }
       catch { /* 不影响当前提交 */ }
     }
-    box.querySelector('#resetTemplate').addEventListener('click', () => {
+    document.getElementById('resetTemplate').onclick = () => {
       for (const [i, field] of Array.from(box.querySelectorAll('[data-region]')).entries()) {
         field.value = regions[i].text || '';
         field.dispatchEvent(new Event('input'));
       }
       save();
       box.querySelector('[data-region]').focus();
-    });
+    };
     for (const field of box.querySelectorAll('[data-region]')) {
-      field.addEventListener('input', save);
+      field.addEventListener('input', () => {
+        if (field.classList.contains('template-blank')) field.parentElement.dataset.answer = field.value;
+        save();
+      });
       if (field.tagName === 'TEXTAREA') mountHighlight(field);
       field.addEventListener('keydown', (event) => {
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
@@ -619,6 +600,7 @@ ${text}</textarea></div>
       <div class="page-head">
         <div><h1 id="sTitle">评测记录</h1><p id="sSummary"></p></div>
         <div class="right">
+          <a id="sBack" class="btn" style="display:none"></a>
           ${A.user ? `<div class="tabs pill" id="submissionTabs" style="margin:0">
             ${[['全部', 0], ['我的', 1]].map(([label, value]) => `<button class="tab ${st.mine === value ? 'on' : ''}"
               aria-pressed="${st.mine === value}" data-mine="${value}" onclick="V.sSet('mine',${value})">${label}</button>`).join('')}
@@ -690,7 +672,12 @@ ${text}</textarea></div>
     document.getElementById('sTitle').textContent = name;
     document.getElementById('sSummary').textContent = range ? `${description} · 最近 ${range}` : description;
     if (scope) {
-      A.setCrumb([{ t: scope.title, href: `#/${scope.kind}/${scope.id}` }, { t: '评测记录' }]);
+      const href = `#/${scope.kind}/${scope.id}`;
+      const back = document.getElementById('sBack');
+      back.href = href;
+      back.textContent = scope.kind === 'contest' ? '返回竞赛' : '返回作业';
+      back.style.display = '';
+      A.setCrumb([{ t: scope.title, href }, { t: '评测记录' }]);
     } else if (range && A.isAdmin()) {
       A.setCrumb([{ t: '概览', href: `#/admin?tab=overview&period=${encodeURIComponent(qs.get('period'))}` }, { t: '最近提交' }]);
     }
@@ -806,8 +793,8 @@ ${text}</textarea></div>
     setTimeout(() => { if (A.route === `/submission/${id}`) V.submission(id); }, 900);
   };
 
-  function activitySubmissionLink(kind, id) {
-    return `<a class="btn btn-sm" href="#/submissions?${kind}_id=${id}">评测记录</a>`;
+  function activitySubmissionLink(kind, id, buttonStyle = 'btn-sm') {
+    return `<a class="btn ${buttonStyle}" href="#/submissions?${kind}_id=${id}">评测记录</a>`;
   }
 
   // ============================================================ 竞赛
@@ -857,37 +844,44 @@ ${text}</textarea></div>
   };
 
   V.contest = async function (id) {
+    const route = A.route;
+    const query = A.query;
     const c = await A.get('/api/contests/' + id);
+    if (A.route !== route || A.query !== query) return;
     A.setCrumb([{ t: '竞赛', href: '#/contests' }, { t: c.title }]);
     const [txt, cls] = CSTAT[c.status] || ['', ''];
     const tab = V.cTab || 'problems';
+    const isAdmin = A.isAdmin();
+    const canViewSubmissions = isAdmin || (c.visible && c.started);
 
     view().innerHTML = `
-      <div class="card" style="margin-bottom:16px;background:var(--hero-bg);border-color:var(--border)">
-        <div class="card-body" style="padding:22px 24px">
-          <div class="flex" style="margin-bottom:8px;flex-wrap:wrap">
-            <span class="badge ${cls}">${txt}</span>
+      <div class="card activity-detail">
+        <div class="card-body">
+          ${activityTimer(c, 'contest')}
+          <div class="flex activity-detail-meta">
+            <span class="badge ${cls}" data-activity-status>${txt}</span>
             <span class="badge">${c.kind === 'acm' ? 'ACM 赛制' : 'IOI 赛制'}</span>
             <span class="badge">${c.problem_count} 道题</span>
             <span class="badge">${c.participants} 人参赛</span>
             ${c.joined ? '<span class="badge primary">已报名</span>' : ''}
           </div>
-          <h1 style="font-size:22px;margin-bottom:8px">${A.esc(c.title)}</h1>
-          <div class="flex small muted" style="gap:14px;flex-wrap:wrap">
-            <span>${A.icon('clock', 14)} ${A.fmtDate(c.start_at)} → ${A.fmtDate(c.end_at)}</span>
-            ${c.status === 'running' ? `<span class="countdown" style="color:var(--amber)">剩余 <span data-cd="${c.end_at}">${A.hms(c.end_at)}</span></span>` : ''}
-            ${c.status === 'upcoming' ? `<span>距开始 ${A.remain(c.start_at)}</span>` : ''}
+          <h1>${A.esc(c.title)}</h1>
+          <div class="activity-detail-footer">
+            <div class="activity-detail-date small">${A.icon('clock', 14)}
+              <span>${A.fmtDate(c.start_at)} → ${A.fmtDate(c.end_at)}</span></div>
+            <div class="activity-detail-actions">
+              <button type="button" class="btn btn-primary" onclick="V.joinContest(${c.id})" ${c.joined ? 'disabled' : ''}>
+                ${c.joined ? '✓ 已报名' : '报名参赛'}</button>
+              ${canViewSubmissions ? `<div class="flex">
+                ${activitySubmissionLink('contest', c.id, '')}
+                ${isAdmin ? `<button type="button" class="btn" onclick="V.adminEditContest(${c.id})">编辑竞赛</button>` : ''}
+              </div>` : ''}
+            </div>
           </div>
-          <div class="flex" style="margin-top:16px;flex-wrap:wrap">
-            <button class="btn btn-primary" onclick="V.joinContest(${c.id})" ${c.joined ? 'disabled' : ''}>
-              ${c.joined ? '✓ 已报名' : '报名参赛'}</button>
-            ${A.isAdmin() || (c.visible && c.started) ? activitySubmissionLink('contest', c.id) : ''}
-            ${A.isAdmin() ? `<button class="btn" onclick="V.adminEditContest(${c.id})">编辑竞赛</button>` : ''}
-          </div>
+          ${c.description ? `<section class="activity-detail-description"><h2>竞赛说明</h2>
+            <div class="md">${A.md(c.description)}</div></section>` : ''}
         </div>
       </div>
-
-      ${c.description ? `<div class="card" style="margin-bottom:16px"><div class="card-body md">${A.md(c.description)}</div></div>` : ''}
 
       <div class="tabs" id="contestTabs">
         <button class="tab ${tab === 'problems' ? 'on' : ''}" onclick="V.cSwitch('problems')">题目列表</button>
@@ -896,6 +890,7 @@ ${text}</textarea></div>
       <div id="cBody"></div>`;
 
     V._contest = c;
+    V.updateActivityTimers();
     V.cSwitch(tab);
   };
 
@@ -958,6 +953,7 @@ ${text}</textarea></div>
 
   V.joinContest = async function (id) {
     if (!A.requireLogin()) return;
+    const route = A.route;
     const c = V._contest;
     let password = '';
     if (c && c.need_password) {
@@ -967,7 +963,7 @@ ${text}</textarea></div>
     try {
       await A.post('/api/contests/' + id + '/register', { password });
       A.toast('报名成功，加油！');
-      V.contest(id);
+      if (A.route === route) await V.contest(id);
     } catch (e) { A.toast(e.message, 'err'); }
   };
 
@@ -978,23 +974,24 @@ ${text}</textarea></div>
     return `<strong class="assignment-completion" title="已完成题数">${a.solved}<span class="muted">/${a.problem_count}</span></strong>`;
   }
 
-  function assignmentTimer(a) {
-    const start = a.start_ts != null ? a.start_ts * 1000 : new Date(String(a.start_at).replace(' ', 'T')).getTime();
-    const end = a.end_ts != null ? a.end_ts * 1000 : new Date(String(a.end_at).replace(' ', 'T')).getTime();
-    return `<div class="assignment-timer" data-assignment-start="${start}" data-assignment-end="${end}">
-      <div class="flex small muted assignment-time-label"><span data-assignment-time-label>剩余时间</span><span class="right" data-assignment-time></span></div>
-      <div class="progress" role="progressbar" aria-label="作业剩余时间"><i></i></div>
+  function activityTimer(activity, kind) {
+    const start = activity.start_ts != null ? activity.start_ts * 1000 : new Date(String(activity.start_at).replace(' ', 'T')).getTime();
+    const end = activity.end_ts != null ? activity.end_ts * 1000 : new Date(String(activity.end_at).replace(' ', 'T')).getTime();
+    const name = kind === 'contest' ? '竞赛' : '作业';
+    return `<div class="activity-timer" data-activity-timer="${kind}" data-start="${start}" data-end="${end}">
+      <div class="flex small activity-time-label"><span data-activity-time-label>剩余时间</span><span class="right" data-activity-time></span></div>
+      <div class="progress" role="progressbar" aria-label="${name}剩余时间"><i></i></div>
     </div>`;
   }
 
-  V.updateAssignmentTimers = function () {
+  V.updateActivityTimers = function () {
     const now = Date.now();
-    document.querySelectorAll('[data-assignment-start]').forEach((timer) => {
-      const start = Number(timer.dataset.assignmentStart);
-      const end = Number(timer.dataset.assignmentEnd);
+    document.querySelectorAll('[data-activity-timer]').forEach((timer) => {
+      const start = Number(timer.dataset.start);
+      const end = Number(timer.dataset.end);
       const valid = Number.isFinite(start) && Number.isFinite(end) && start < end;
       const bar = timer.querySelector('.progress');
-      const time = timer.querySelector('[data-assignment-time]');
+      const time = timer.querySelector('[data-activity-time]');
       bar.hidden = !valid;
       if (!valid) {
         time.textContent = '—';
@@ -1002,12 +999,14 @@ ${text}</textarea></div>
       }
       const state = now < start ? 'upcoming' : now < end ? 'running' : 'ended';
       const pct = Math.max(0, Math.min(100, (end - now) / (end - start) * 100));
+      const timeLabel = state === 'upcoming' ? '距开始' : '剩余时间';
       bar.firstElementChild.style.width = pct.toFixed(2) + '%';
       bar.setAttribute('aria-valuenow', Math.round(pct));
-      timer.querySelector('[data-assignment-time-label]').textContent = state === 'upcoming' ? '距开始' : '剩余时间';
+      timer.querySelector('[data-activity-time-label]').textContent = timeLabel;
       time.textContent = A.hms(state === 'upcoming' ? start : end);
-      const badge = timer.closest('.card').querySelector('[data-assignment-status]');
-      const [label, style] = ASTAT[state];
+      bar.setAttribute('aria-valuetext', `${timeLabel} ${time.textContent}`);
+      const badge = timer.closest('.card').querySelector('[data-activity-status]');
+      const [label, style] = (timer.dataset.activityTimer === 'contest' ? CSTAT : ASTAT)[state];
       badge.textContent = label;
       badge.className = 'badge ' + style;
     });
@@ -1030,7 +1029,7 @@ ${text}</textarea></div>
           <div class="card-body">
             <div class="flex assignment-card-meta">
               ${assignmentCompletion(a)}
-              <span class="badge ${cls}" data-assignment-status>${txt}</span>
+              <span class="badge ${cls}" data-activity-status>${txt}</span>
               ${isAdmin && !a.visible ? '<span class="badge warn">隐藏</span>' : ''}
               <span class="badge" style="background:var(--amber-soft);color:var(--amber)">${isAdmin ? '学生奖励 ' : ''}+${a.reward} 积分</span>
               ${a.class_ids?.length || a.class_names?.length
@@ -1039,7 +1038,7 @@ ${text}</textarea></div>
             </div>
             <h3 style="font-size:16px;margin-bottom:6px">${A.esc(a.title)}</h3>
             <p class="small muted" style="margin:0 0 12px">截止 ${A.fmtDate(a.end_at)}</p>
-            ${assignmentTimer(a)}
+            ${activityTimer(a, 'assignment')}
             <div class="flex module-card-actions" onclick="event.stopPropagation()">
               ${activitySubmissionLink('assignment', a.id)}
               ${isAdmin ? `
@@ -1050,39 +1049,42 @@ ${text}</textarea></div>
           </div>
         </div>`;
       }).join('')}</div>` : `<div class="card"><div class="card-body">${emptyBox('暂无作业', '老师还没布置作业', '📚')}</div></div>`}`;
-    V.updateAssignmentTimers();
+    V.updateActivityTimers();
   };
 
   V.assignment = async function (id) {
+    const route = A.route;
+    const query = A.query;
     const a = await A.get('/api/assignments/' + id);
+    if (A.route !== route || A.query !== query) return;
     A.setCrumb([{ t: '作业', href: '#/assignments' }, { t: a.title }]);
     const [txt, cls] = ASTAT[a.status] || ['', ''];
+    const isAdmin = A.isAdmin();
 
     view().innerHTML = `
-      <div class="card" style="margin-bottom:16px">
-        <div class="card-body" style="padding:22px 24px">
-          <div class="flex assignment-card-meta">
+      <div class="card activity-detail">
+        <div class="card-body">
+          ${activityTimer(a, 'assignment')}
+          <div class="flex activity-detail-meta">
             ${assignmentCompletion(a)}
-            <span class="badge ${cls}" data-assignment-status>${txt}</span>
-            ${A.isAdmin() ? '' : `<span class="badge" style="background:var(--amber-soft);color:var(--amber)">完成后 +${a.reward} 积分</span>`}
+            <span class="badge ${cls}" data-activity-status>${txt}</span>
+            ${isAdmin ? '' : `<span class="badge" style="background:var(--amber-soft);color:var(--amber)">完成后 +${a.reward} 积分</span>`}
             ${(a.class_names && a.class_names.length)
               ? `<span class="badge info assignment-audience">下发：${A.esc(a.audience)}</span>`
               : '<span class="badge">全体学生</span>'}
           </div>
-          <h1 style="font-size:21px;margin-bottom:8px">${A.esc(a.title)}</h1>
-          <div class="flex small muted" style="gap:16px;flex-wrap:wrap">
-            <span>${A.icon('clock', 14)} 截止 ${A.fmtDate(a.end_at)}</span>
-            <span class="right flex" style="flex-wrap:wrap">
-              ${activitySubmissionLink('assignment', a.id)}
-              ${A.isAdmin() ? `<button class="btn btn-sm" onclick="V.adminEditAssignment(${a.id})">编辑作业</button>` : ''}
-            </span>
+          <h1>${A.esc(a.title)}</h1>
+          <div class="activity-detail-footer">
+            <div class="activity-detail-date small">${A.icon('clock', 14)} <span>截止 ${A.fmtDate(a.end_at)}</span></div>
+            <div class="activity-detail-actions">
+              ${activitySubmissionLink('assignment', a.id, 'btn-primary')}
+              ${isAdmin ? `<button type="button" class="btn" onclick="V.adminEditAssignment(${a.id})">编辑作业</button>` : ''}
+            </div>
           </div>
-          <div class="assignment-detail-timer">${assignmentTimer(a)}</div>
+          ${a.description ? `<section class="activity-detail-description"><h2>作业说明</h2>
+            <div class="md">${A.md(a.description)}</div></section>` : ''}
         </div>
       </div>
-
-      ${a.description ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>作业说明</h3></div>
-        <div class="card-body md">${A.md(a.description)}</div></div>` : ''}
 
       <div class="card" style="margin-bottom:16px">
         <div class="card-head"><h3>题目列表</h3></div>
@@ -1098,8 +1100,8 @@ ${text}</textarea></div>
           </tr>`).join('')}</tbody></table></div>
       </div>
 
-      ${A.isAdmin() && a.progress ? `<div class="card">
-        <div class="card-head"><h3>完成情况（管理员视图）</h3>
+      ${isAdmin && a.progress ? `<div class="card">
+        <div class="card-head"><h3>完成情况</h3>
           <div class="right small muted">${a.progress.length} 名学生</div></div>
         <div class="table-wrap"><table class="tbl">
           <thead><tr><th>学生</th><th class="center" style="width:100px">完成</th>
@@ -1110,7 +1112,7 @@ ${text}</textarea></div>
             ${a.problems.map((p) => `<td class="center">${r.cells[p.problem_id] ? '<span class="st-cell ac">✓</span>' : '<span class="st-cell zero">·</span>'}</td>`).join('')}
           </tr>`).join('')}</tbody></table></div>
       </div>` : ''}`;
-    V.updateAssignmentTimers();
+    V.updateActivityTimers();
   };
 
   // ============================================================ 登录 / 注册
@@ -1125,9 +1127,9 @@ ${text}</textarea></div>
           <p>登录后即可提交代码、参赛和做作业</p>
         </div>
         <div class="card"><div class="card-body" style="padding:22px">
-          <div class="field"><label class="label" for="lgUser">UID / 管理员登录标识</label>
-            <input class="input" id="lgUser" autocomplete="username" placeholder="请输入 UID"></div>
-          <div class="field"><label class="label">密码</label>
+          <div class="field"><label class="label" for="lgUser">登录账号</label>
+            <input class="input" id="lgUser" autocomplete="username" placeholder="请输入 UID 或账号"></div>
+          <div class="field"><label class="label" for="lgPass">密码</label>
             <input class="input" id="lgPass" type="password" autocomplete="current-password" placeholder="请输入密码"></div>
           <button class="btn btn-primary btn-block btn-lg" onclick="V.doLogin()">登录</button>
           <div class="flex small muted" style="justify-content:space-between;margin-top:14px">
@@ -1148,7 +1150,7 @@ ${text}</textarea></div>
   V.doLogin = async function () {
     const uid = document.getElementById('lgUser').value.trim();
     const p = document.getElementById('lgPass').value;
-    if (!uid || !p) return A.toast('请输入登录标识和密码', 'err');
+    if (!uid || !p) return A.toast('请输入账号和密码', 'err');
     try {
       const r = await A.post('/api/auth/login', { uid, password: p });
       A.setUser(r.user);

@@ -595,7 +595,7 @@
     document.querySelectorAll('[data-cd]').forEach((el) => {
       el.textContent = hms(el.getAttribute('data-cd'));
     });
-    V.updateAssignmentTimers?.();
+    V.updateActivityTimers?.();
   }, 1000);
 
   // ---------------------------------------------------------- 启动

@@ -921,6 +921,11 @@ def api_contest_detail(req):
         c = db.one(conn.execute('SELECT * FROM contests WHERE id=?', (cid,)))
         need(c, '竞赛不存在', 404)
         data = contest_brief(conn, c, req.user)
+        try:
+            data['start_ts'], data['end_ts'] = (
+                datetime.datetime.fromisoformat(c[key]).timestamp() for key in ('start_at', 'end_at'))
+        except (TypeError, ValueError, OverflowError, OSError):
+            data['start_ts'] = data['end_ts'] = None
         is_admin = req.user and req.user['role'] == 'admin'
         started = c['start_at'] <= db.now_str()
         probs = db.rows(conn.execute(
