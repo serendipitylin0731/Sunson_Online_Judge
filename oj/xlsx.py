@@ -74,11 +74,12 @@ _STYLES = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="4">
+<cellXfs count="5">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center" wrapText="0"/></xf>
+<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="常规" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''' % NS_MAIN
@@ -115,6 +116,7 @@ def _sheet_xml(sheet, tab_selected):
     widths = sheet.get('widths') or []
     header = sheet.get('header', True)
     note_rows = set(sheet.get('note_rows') or ())
+    text_columns = set(sheet.get('text_columns') or ())
     max_col = max([len(r) for r in rows] + [1])
 
     parts = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
@@ -132,7 +134,8 @@ def _sheet_xml(sheet, tab_selected):
     cols = ['<cols>']
     for i in range(max_col):
         w = widths[i] if i < len(widths) else 14
-        cols.append('<col min="%d" max="%d" width="%s" customWidth="1"/>' % (i + 1, i + 1, w))
+        style = ' style="4"' if i + 1 in text_columns else ''
+        cols.append('<col min="%d" max="%d" width="%s" customWidth="1"%s/>' % (i + 1, i + 1, w, style))
     cols.append('</cols>')
     parts.append(''.join(cols))
 

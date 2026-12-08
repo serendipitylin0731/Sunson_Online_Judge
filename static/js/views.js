@@ -611,7 +611,7 @@ ${text}</textarea></div>
               `<option value="${k}" ${st.status === k ? 'selected' : ''}>${label}</option>`).join('')}
           </select>
           ${A.isAdmin() ? `<div class="search-box filter-search">${A.icon('search', 15)}
-            <input class="input" placeholder="搜索用户…" value="${A.esc(st.keyword)}"
+            <input class="input" placeholder="搜索姓名 / 昵称 / 账号 / UID" value="${A.esc(st.keyword)}"
               onkeydown="if(event.key==='Enter')V.sSet('keyword',this.value)"></div>` : ''}
           <button class="btn btn-ghost btn-sm" onclick="location.reload()">刷新</button>
         </div>

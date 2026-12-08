@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS users (
     display_name TEXT NOT NULL,
     real_name TEXT NOT NULL DEFAULT '',
     name_locked INTEGER NOT NULL DEFAULT 0,
+    uid TEXT,
     email TEXT DEFAULT '',
     role TEXT NOT NULL DEFAULT 'user',
     status TEXT NOT NULL DEFAULT 'pending',
@@ -403,6 +404,7 @@ MIGRATIONS = [
     ('submissions', 'template_version', "ALTER TABLE submissions ADD COLUMN template_version TEXT NOT NULL DEFAULT ''"),
     ('users', 'name_locked', "ALTER TABLE users ADD COLUMN name_locked INTEGER NOT NULL DEFAULT 0"),
     ('users', 'real_name', "ALTER TABLE users ADD COLUMN real_name TEXT NOT NULL DEFAULT ''"),
+    ('users', 'uid', 'ALTER TABLE users ADD COLUMN uid TEXT'),
     ('assignments', 'updated_at', "ALTER TABLE assignments ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
     ('contests', 'updated_at', "ALTER TABLE contests ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
 ]
@@ -432,6 +434,7 @@ def ensure_contest_times(conn):
 
 
 def migrate(conn):
+    legacy_users = 'uid' not in {r['name'] for r in conn.execute('PRAGMA table_info(users)')}
     for table, column, sql in MIGRATIONS:
         try:
             cols = {r['name'] for r in conn.execute('PRAGMA table_info(%s)' % table)}
@@ -440,19 +443,17 @@ def migrate(conn):
         if column not in cols:
             conn.execute(sql)
     ensure_contest_times(conn)
+    conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_uid ON users(uid) WHERE uid IS NOT NULL')
+    conn.execute('DROP TRIGGER IF EXISTS users_locked_name')
+    conn.execute('DROP TRIGGER IF EXISTS users_locked_real_name')
+    if legacy_users:
+        conn.execute("UPDATE users SET real_name=display_name WHERE name_locked=1 AND real_name='' AND display_name<>''")
+        # 旧版将导入的姓名复制为昵称。改用账号名，学生之后可设置自己的昵称。
+        conn.execute('UPDATE users SET display_name=username WHERE name_locked=1 AND display_name=real_name')
     conn.execute("""
-        CREATE TRIGGER IF NOT EXISTS users_locked_name
-        BEFORE UPDATE OF display_name,name_locked ON users
-        WHEN OLD.name_locked=1 AND (NEW.display_name<>OLD.display_name OR NEW.name_locked<>1)
-        BEGIN
-            SELECT RAISE(ABORT, '导入的姓名不可修改');
-        END
-    """)
-    conn.execute("UPDATE users SET real_name=display_name WHERE name_locked=1 AND real_name='' AND display_name<>''")
-    conn.execute("""
-        CREATE TRIGGER IF NOT EXISTS users_locked_real_name
-        BEFORE UPDATE OF real_name ON users
-        WHEN OLD.name_locked=1 AND NEW.real_name IS NOT OLD.real_name
+        CREATE TRIGGER IF NOT EXISTS users_imported_name_locked
+        BEFORE UPDATE OF real_name,name_locked ON users
+        WHEN OLD.name_locked=1 AND (NEW.real_name IS NOT OLD.real_name OR NEW.name_locked<>1)
         BEGIN
             SELECT RAISE(ABORT, '导入的姓名不可修改');
         END

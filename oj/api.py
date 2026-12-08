@@ -12,6 +12,7 @@ import time
 import uuid
 import queue
 import shutil
+import hashlib
 import sqlite3
 import datetime
 import threading
@@ -92,6 +93,11 @@ def public_user(u):
         'created_at': u['created_at'], 'last_login': u.get('last_login'),
         'level': db.level_of(u['points']),
     }
+
+
+def _visible_name(is_admin):
+    """SQL 表达式，调用方使用 u 作为用户表别名。"""
+    return "COALESCE(NULLIF(u.real_name, ''), u.display_name)" if is_admin else 'u.display_name'
 
 
 def load_user(req):
@@ -556,8 +562,7 @@ def api_update_profile(req):
         need(isinstance(real_name, str), '真实姓名须为文本')
         display = display.strip()
         real_name = real_name.strip()
-        need(not user['name_locked'] or (display == user['display_name'] and real_name == user['real_name']),
-             '导入的姓名不可修改', 403)
+        need(not user['name_locked'] or real_name == user['real_name'], '导入的姓名不可修改', 403)
         need(1 <= len(display) <= 20, '昵称长度需为 1-20')
         need(len(real_name) <= 20, '真实姓名最多 20 个字符')
         conn.execute('UPDATE users SET display_name=?, real_name=?, bio=?, email=? WHERE id=?',
@@ -726,6 +731,8 @@ def api_submit(req):
 @route('GET', r'/api/submissions', auth='user')
 def api_submissions(req):
     q = req.query
+    is_admin = req.user['role'] == 'admin'
+    name = _visible_name(is_admin)
     page, size = pagination(q, 100)
     where, params = [], []
     if q.get('mine') == '1':
@@ -748,15 +755,16 @@ def api_submissions(req):
         where.append('s.status=?')
         params.append(q['status'])
     if q.get('keyword'):
-        where.append('(u.display_name LIKE ? OR u.username LIKE ?)')
-        params += ['%' + q['keyword'] + '%'] * 2
+        where.append('(u.display_name LIKE ? OR u.username LIKE ? OR u.real_name LIKE ? OR u.uid LIKE ?)'
+                     if is_admin else 'u.display_name LIKE ?')
+        params += ['%' + q['keyword'] + '%'] * (4 if is_admin else 1)
     sql_where = ('WHERE ' + ' AND '.join(where)) if where else ''
     with db.get_conn() as conn:
         total = db.one(conn.execute(
             'SELECT COUNT(*) c FROM submissions s JOIN users u ON u.id=s.user_id ' + sql_where, params))['c']
         items = db.rows(conn.execute(
             'SELECT s.id,s.user_id,s.problem_id,s.contest_id,s.assignment_id,s.status,s.score,'
-            's.time_used,s.created_at, u.display_name, u.username, p.title AS problem_title, '
+            f's.time_used,s.created_at, {name} AS display_name, u.username, p.title AS problem_title, '
             'p.difficulty, c.title AS contest_title '
             'FROM submissions s JOIN users u ON u.id=s.user_id '
             'JOIN problems p ON p.id=s.problem_id LEFT JOIN contests c ON c.id=s.contest_id '
@@ -767,15 +775,16 @@ def api_submissions(req):
 @route('GET', r'/api/submissions/(\d+)', auth='user')
 def api_submission_detail(req):
     sid = int(req.params[0])
+    is_admin = req.user['role'] == 'admin'
+    name = _visible_name(is_admin)
     with db.get_conn() as conn:
         s = db.one(conn.execute(
-            'SELECT s.*, u.display_name, u.username, p.title AS problem_title, p.difficulty, '
+            f'SELECT s.*, {name} AS display_name, u.username, p.title AS problem_title, p.difficulty, '
             'c.title AS contest_title FROM submissions s '
             'JOIN users u ON u.id=s.user_id JOIN problems p ON p.id=s.problem_id '
             'LEFT JOIN contests c ON c.id=s.contest_id WHERE s.id=?', (sid,)))
         need(s, '记录不存在', 404)
         is_owner = req.user and req.user['id'] == s['user_id']
-        is_admin = req.user and req.user['role'] == 'admin'
         detail = jl(s['detail'], [])
         data = {
             'id': s['id'], 'status': s['status'], 'score': s['score'],
@@ -882,18 +891,19 @@ def api_contest_detail(req):
             plist.append(item)
         data['problems'] = plist
         data['started'] = started
-        data['standings'] = compute_standings(conn, c) if started else []
+        data['standings'] = compute_standings(conn, c, is_admin=is_admin) if started else []
         return data
 
 
-def compute_standings(conn, c):
+def compute_standings(conn, c, *, is_admin=False):
     cps = db.rows(conn.execute(
         'SELECT alias, problem_id FROM contest_problems WHERE contest_id=? ORDER BY id', (c['id'],)))
     if not cps:
         return []
     alias_of = {p['problem_id']: p['alias'] for p in cps}
     subs = db.rows(conn.execute(
-        'SELECT s.*, u.display_name, u.username FROM submissions s JOIN users u ON u.id=s.user_id '
+        f'SELECT s.*, {_visible_name(is_admin)} AS display_name, u.username '
+        'FROM submissions s JOIN users u ON u.id=s.user_id '
         "WHERE s.contest_id=? AND s.status NOT IN ('PD','JD') ORDER BY s.id", (c['id'],)))
     start_ts = _ts(c['start_at'])
     board = {}
@@ -1018,7 +1028,8 @@ def api_assignment_detail(req):
         data['problems'] = [dict(p, my=mine.get(p['problem_id'])) for p in probs]
         if is_admin:
             cids = data['class_ids']
-            sql = "SELECT id,display_name,username,points FROM users WHERE status='active' AND role='user'"
+            sql = (f"SELECT id,{_visible_name(True)} AS display_name,username,points FROM users u "
+                   "WHERE status='active' AND role='user'")
             params = []
             if cids:
                 sql += ' AND id IN (SELECT user_id FROM class_members WHERE class_id IN (%s))' % ','.join('?' * len(cids))
@@ -1063,7 +1074,8 @@ def api_admin_class_get(req):
         c = db.one(conn.execute('SELECT * FROM classes WHERE id=?', (cid,)))
         need(c, '班级不存在', 404)
         c['members'] = db.rows(conn.execute(
-            'SELECT u.id,u.username,u.display_name,u.status,u.points FROM class_members m '
+            f'SELECT u.id,u.username,{_visible_name(True)} AS display_name,u.real_name,u.uid,u.status,u.points '
+            'FROM class_members m '
             'JOIN users u ON u.id=m.user_id WHERE m.class_id=? ORDER BY u.username', (cid,)))
         return c
 
@@ -1147,7 +1159,7 @@ def api_admin_class_members(req):
 # 讨论区 / 题解
 # =====================================================================
 POST_SELECT = (
-    'SELECT p.*, u.username, u.display_name, u.role, pr.title AS problem_title, pr.difficulty, '
+    'SELECT p.*, u.username, {name} AS display_name, u.role, pr.title AS problem_title, pr.difficulty, '
     '(SELECT COUNT(*) FROM posts r WHERE r.reply_to=p.id) reply_count, '
     '(SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id) like_count '
     'FROM posts p JOIN users u ON u.id=p.user_id '
@@ -1227,7 +1239,8 @@ def api_posts(req):
         params += access_params
         total = db.one(conn.execute('SELECT COUNT(*) c FROM posts p ' + sql_where, params))['c']
         items = db.rows(conn.execute(
-            POST_SELECT + sql_where + ' ORDER BY p.pinned DESC, p.id DESC LIMIT ? OFFSET ?',
+            POST_SELECT.format(name=_visible_name(req.user['role'] == 'admin')) + sql_where
+            + ' ORDER BY p.pinned DESC, p.id DESC LIMIT ? OFFSET ?',
             params + [size, (page - 1) * size]))
         likes = liked_set(conn, [r['id'] for r in items], req.user['id'] if req.user else 0)
         stats = {
@@ -1247,14 +1260,15 @@ def api_posts(req):
 @route('GET', r'/api/posts/(\d+)', auth='user')
 def api_post_detail(req):
     pid = int(req.params[0])
+    select = POST_SELECT.format(name=_visible_name(req.user['role'] == 'admin'))
     with db.get_conn() as conn:
-        r = db.one(conn.execute(POST_SELECT + 'WHERE p.id=?', (pid,)))
+        r = db.one(conn.execute(select + 'WHERE p.id=?', (pid,)))
         need(r, '帖子不存在', 404)
         check_discussion_access(conn, r['problem_id'], req.user)
         likes = liked_set(conn, [pid], req.user['id'] if req.user else 0)
         data = post_item(r, pid in likes, full=True)
         replies = db.rows(conn.execute(
-            POST_SELECT + 'WHERE p.reply_to=? ORDER BY p.id ASC', (pid,)))
+            select + 'WHERE p.reply_to=? ORDER BY p.id ASC', (pid,)))
         rlikes = liked_set(conn, [x['id'] for x in replies], req.user['id'] if req.user else 0)
         data['replies'] = [post_item(x, x['id'] in rlikes, full=True) for x in replies]
         if data['problem_id']:
@@ -1363,7 +1377,8 @@ def api_resources(req):
     sql_where = ('WHERE ' + ' AND '.join(where)) if where else ''
     with db.get_conn() as conn:
         items = db.rows(conn.execute(
-            'SELECT r.*, u.display_name AS uploader FROM resources r LEFT JOIN users u ON u.id=r.uploader_id '
+            f"SELECT r.*, {_visible_name(req.user['role'] == 'admin')} AS uploader "
+            'FROM resources r LEFT JOIN users u ON u.id=r.uploader_id '
             + sql_where + ' ORDER BY r.id DESC', params))
         cats = [r['category'] for r in conn.execute('SELECT DISTINCT category FROM resources ORDER BY category')]
         return {'items': items, 'categories': cats}
@@ -1425,7 +1440,7 @@ def api_points_log(req):
 def api_points_rank(req):
     with db.get_conn() as conn:
         items = db.rows(conn.execute(
-            "SELECT u.id,u.display_name,u.username,u.points, "
+            f"SELECT u.id,{_visible_name(req.user['role'] == 'admin')} AS display_name,u.username,u.points, "
             "(SELECT COUNT(DISTINCT problem_id) FROM submissions s WHERE s.user_id=u.id AND s.status='AC') solved "
             "FROM users u WHERE u.status='active' AND u.role<>'admin' ORDER BY u.points DESC, u.id ASC LIMIT 50"))
         for i, it in enumerate(items):
@@ -1477,7 +1492,8 @@ def api_redemptions(req):
     with db.get_conn() as conn:
         if req.user and req.user['role'] == 'admin' and req.query.get('all') == '1':
             items = db.rows(conn.execute(
-                'SELECT r.*, u.display_name, u.username FROM redemptions r JOIN users u ON u.id=r.user_id '
+                f'SELECT r.*, {_visible_name(True)} AS display_name, u.username '
+                'FROM redemptions r JOIN users u ON u.id=r.user_id '
                 'ORDER BY (r.status=\'pending\') DESC, r.id DESC LIMIT 300'))
         else:
             need(req.user, '请先登录', 401)
@@ -1529,7 +1545,7 @@ def api_admin_overview(req):
                 "SELECT COUNT(*) c FROM redemptions WHERE status='pending'"))['c'],
         }
         recent = db.rows(conn.execute(
-            'SELECT s.id,s.status,s.score,s.created_at,u.display_name,p.title AS problem_title '
+            f'SELECT s.id,s.status,s.score,s.created_at,{_visible_name(True)} AS display_name,p.title AS problem_title '
             'FROM submissions s JOIN users u ON u.id=s.user_id JOIN problems p ON p.id=s.problem_id '
             'ORDER BY s.id DESC LIMIT 12'))
         by_status = db.rows(conn.execute(
@@ -1706,8 +1722,8 @@ def api_admin_users(req):
     kw = (req.query.get('keyword') or '').strip()
     where, params = [], []
     if kw:
-        where.append('(username LIKE ? OR display_name LIKE ?)')
-        params += ['%' + kw + '%'] * 2
+        where.append('(username LIKE ? OR display_name LIKE ? OR real_name LIKE ? OR uid LIKE ?)')
+        params += ['%' + kw + '%'] * 4
     class_id = req.query.get('class_id')
     if class_id:
         try:
@@ -1730,7 +1746,7 @@ def api_admin_users(req):
             "WHERE status='AC' GROUP BY user_id")}
         out = []
         for u in items:
-            d = dict(public_user(u), solved=solved_map.get(u['id'], 0))
+            d = dict(public_user(u), uid=u['uid'], solved=solved_map.get(u['id'], 0))
             d['classes'] = [n for n in member_of.get(u['id'], []) if n]
             out.append(d)
         return out
@@ -1848,21 +1864,29 @@ def api_admin_user_action(req):
 # 学生批量导入（Excel / CSV）
 # =====================================================================
 IMPORT_MAX_ROWS = 1000
-IMPORT_TEMPLATE_COLS = ('账号名', '密码', '姓名')
+IMPORT_TEMPLATE_COLS = ('账号名', '密码', '姓名', 'UID', '昵称')
 _HEADER_LOOKUP = {
     '账号名': 'username', '账号': 'username', '帐号': 'username', '用户名': 'username',
-    '学号': 'username', 'username': 'username', 'account': 'username',
+    'username': 'username', 'account': 'username',
     '密码': 'password', '初始密码': 'password', 'password': 'password',
-    '姓名': 'name', '学生姓名': 'name', '昵称': 'name', 'name': 'name',
+    '姓名': 'name', '学生姓名': 'name', 'name': 'name',
+    'uid': 'uid', '学生uid': 'uid', '学号': 'uid', '学生编号': 'uid',
+    '昵称': 'nickname', 'nickname': 'nickname',
 }
 
 
 def _map_header(row):
     mapped = {}
-    for i, text in enumerate(row):
-        key = re.sub(r'[（(].*?[）)]|[\s*＊]', '', str(text or '')).lower()
+    keys = [re.sub(r'[（(].*?[）)]|[\s*＊]', '', str(text or '')).lower() for text in row]
+    for i, key in enumerate(keys):
         if key in _HEADER_LOOKUP:
             mapped.setdefault(_HEADER_LOOKUP[key], i)
+    # 兼容旧表把账号名的一列写成「学号」的情况。
+    if 'username' not in mapped and 'password' in mapped and 'uid' in mapped:
+        if keys[mapped['uid']] == '学号':
+            mapped['username'] = mapped.pop('uid')
+    if 'uid' not in mapped and 'name' not in mapped and 'nickname' in mapped:
+        mapped['name'] = mapped.pop('nickname')
     return mapped
 
 
@@ -1874,13 +1898,17 @@ def _cell(row, idx):
 
 def _template_xlsx():
     guide = [
-        ['账号名', '必填，3–20 位字母、数字或下划线'],
-        ['密码', '必填，至少 6 位。保留前导零时请使用文本格式'],
-        ['姓名', '选填，最多 20 字。填写后姓名会锁定'],
+        ['账号名', '新建账号必填，3–20 位字母、数字或下划线'],
+        ['密码', '新建账号必填，至少 6 位。保留前导零时请使用文本格式'],
+        ['姓名', '必填，最多 20 字。导入后锁定，学生可以修改自己的昵称'],
+        ['UID', '必填，推荐 6 位数字。两位年级 + 两位班级 + 两位学号，例如 070305。UID 列已设为文本'],
+        ['昵称', '选填，最多 20 字。留空时按姓名和 UID 生成 12 位字母数字昵称'],
         ['填写位置', '第一个工作表，一行一个账号'],
+        ['重复导入', '按 UID 和姓名核对。存量学生可以留空账号名和密码。'],
     ]
     return xlsx.build_xlsx([
-        {'name': '学生名单', 'rows': [list(IMPORT_TEMPLATE_COLS)], 'widths': [20, 20, 20]},
+        {'name': '学生名单', 'rows': [list(IMPORT_TEMPLATE_COLS)], 'widths': [20, 20, 20, 24, 20],
+         'text_columns': [4]},
         {'name': '填写说明', 'rows': guide, 'widths': [18, 66]},
     ])
 
@@ -1898,6 +1926,19 @@ def api_admin_user_template(req):
 
 @route('POST', r'/api/admin/users/import', auth='admin')
 def api_admin_users_import(req):
+    return _import_students(req)
+
+
+@route('POST', r'/api/admin/classes/import', auth='admin')
+def api_admin_classes_import(req):
+    name = req.body.get('class_name', '')
+    need(isinstance(name, str), '班级名称须为文本')
+    name = name.strip()
+    need(1 <= len(name) <= 30, '班级名称需为 1-30 字')
+    return _import_students(req, class_name=name)
+
+
+def _student_import_rows(req):
     f = req.files.get('file')
     need(f, '请选择账号表格')
     data = f.get('content') or b''
@@ -1911,63 +1952,143 @@ def api_admin_users_import(req):
         raise ApiError('无法读取账号表格，请使用下载的模板') from None
     need(rows, '表格里没有读到内容')
 
-    header, first = {'username': 0, 'password': 1, 'name': 2}, 0
+    header = dict(zip(('username', 'password', 'name', 'uid', 'nickname'), range(len(IMPORT_TEMPLATE_COLS))))
+    first = 0
+    uid_column = False
     for i, row in enumerate(rows):
         if not any(_cell(row, j) for j in range(len(row))):
             continue
         mapped = _map_header(row)
-        if 'username' in mapped:
-            need('password' in mapped, '表头须包含账号名和密码')
+        if 'username' in mapped or ('uid' in mapped and len(mapped) > 1):
+            uid_column = 'uid' in mapped
+            need('name' in mapped if uid_column else 'password' in mapped,
+                 '表头须包含 UID 和姓名' if uid_column else '表头须包含账号名和密码')
             header, first = mapped, i + 1
         else:
             first = i
         break
     body_rows = rows[first:]
     need(len(body_rows) <= IMPORT_MAX_ROWS, '单次最多导入 %d 行' % IMPORT_MAX_ROWS)
+    return header, first, body_rows, uid_column
+
+
+def _imported_nickname(name, uid):
+    alphabet = '0123456789abcdefghijklmnopqrstuvwxyz'
+    digest = hashlib.sha256(f'{name}\0{uid}'.encode('utf-8')).digest()
+    value = int.from_bytes(digest, 'big')
+    digits = []
+    for _ in range(12):
+        value, digit = divmod(value, 36)
+        digits.append(alphabet[digit])
+    return ''.join(reversed(digits))
+
+
+def _import_student(conn, fields, *, uid_required, update_password, status, hash_cache, seen):
+    username, pwd, name, uid, nickname = fields
+    if len(name) > 20:
+        raise ApiError('姓名最多 20 字')
+    if uid or uid_required:
+        if not (uid and len(uid) <= 64 and uid.isprintable()):
+            raise ApiError('UID 必填，最多 64 个可显示字符')
+        if not name:
+            raise ApiError('使用 UID 导入时须填写姓名')
+        existing = db.one(conn.execute('SELECT id,role,real_name FROM users WHERE uid=?', (uid,)))
+        if existing:
+            if existing['role'] != 'user':
+                raise ApiError('UID 对应管理员账号')
+            if name != existing['real_name']:
+                raise ApiError('该 UID 已存在，姓名不匹配')
+            return existing['id'], 'existing'
+
+    if not USERNAME_RE.fullmatch(username):
+        raise ApiError('新账号需填写 3–20 位字母、数字或下划线的账号名' if uid
+                       else '账号名需为 3–20 位字母、数字或下划线')
+    existing = db.one(conn.execute('SELECT id,role,uid,real_name FROM users WHERE username=?', (username,)))
+    if uid and existing:
+        if existing['role'] != 'user' or existing['uid'] or existing['real_name'] != name:
+            raise ApiError('账号名已占用，无法绑定该 UID，请核对账号名、UID 和姓名')
+        conn.execute('UPDATE users SET uid=?,name_locked=1 WHERE id=?', (uid, existing['id']))
+        return existing['id'], 'linked'
+
+    if not uid and username in seen:
+        raise ApiError('文件内账号名重复')
+    if len(pwd) < 6:
+        raise ApiError('密码必填且至少 6 位')
+    if not existing and len(nickname) > 20:
+        raise ApiError('昵称最多 20 字')
+    if not uid:
+        seen.add(username)
+    if existing and (existing['role'] == 'admin' or existing['uid'] or not update_password):
+        return existing['id'], 'legacy_skip'
+
+    if pwd not in hash_cache:
+        hash_cache[pwd] = db.hash_password(pwd)
+    if existing:
+        conn.execute('UPDATE users SET password=? WHERE id=?', (hash_cache[pwd], existing['id']))
+        conn.execute('DELETE FROM sessions WHERE user_id=?', (existing['id'],))
+        return existing['id'], 'updated'
+
+    cur = conn.execute(
+        "INSERT INTO users(username,password,display_name,real_name,name_locked,uid,role,status,created_at) "
+        "VALUES(?,?,?,?,?,?,'user',?,?)",
+        (username, hash_cache[pwd], nickname or (_imported_nickname(name, uid) if uid else username),
+         name, int(bool(name)), uid or None, status, db.now_str()))
+    return cur.lastrowid, 'created'
+
+
+def _import_students(req, class_name=''):
+    header, first, body_rows, uid_column = _student_import_rows(req)
     status = 'pending' if req.body.get('status') == 'pending' else 'active'
     update_password = req.body.get('on_duplicate') == 'update'
     created = updated = skipped = 0
+    joined = already_members = reused = 0
+    class_id = None
     issues, seen, hash_cache = [], set(), {}
     with db.get_conn() as conn:
         conn.execute('BEGIN IMMEDIATE')
+        if class_name:
+            existing_class = db.one(conn.execute('SELECT id FROM classes WHERE name=?', (class_name,)))
+            if existing_class:
+                class_id = existing_class['id']
         for offset, row in enumerate(body_rows, first + 1):
-            username, pwd, name = (_cell(row, header.get(key)) for key in ('username', 'password', 'name'))
-            if not any((username, pwd, name)):
+            fields = tuple(_cell(row, header.get(key)) for key in ('username', 'password', 'name', 'uid', 'nickname'))
+            if not any(fields):
                 continue
-            issue = {'row': offset, 'username': username}
-            if not USERNAME_RE.fullmatch(username):
-                issues.append(dict(issue, kind='error', reason='账号名需为 3–20 位字母、数字或下划线'))
+            issue = {'row': offset, 'username': fields[0], 'uid': fields[3]}
+            try:
+                user_id, action = _import_student(conn, fields, uid_required=uid_column or bool(class_name),
+                                                  update_password=update_password, status=status,
+                                                  hash_cache=hash_cache, seen=seen)
+            except ApiError as exc:
+                issues.append(dict(issue, kind='error', reason=exc.message))
                 continue
-            if username in seen:
-                issues.append(dict(issue, kind='error', reason='文件内账号名重复'))
-                continue
-            if len(pwd) < 6:
-                issues.append(dict(issue, kind='error', reason='密码必填且至少 6 位'))
-                continue
-            if len(name) > 20:
-                issues.append(dict(issue, kind='error', reason='姓名最多 20 字'))
-                continue
-            seen.add(username)
-            existing = db.one(conn.execute('SELECT id,role FROM users WHERE username=?', (username,)))
-            if existing and (existing['role'] == 'admin' or not update_password):
+            created += action == 'created'
+            updated += action == 'updated'
+            if class_name:
+                if class_id is None:
+                    cur = conn.execute('INSERT INTO classes(name,created_at) VALUES(?,?)', (class_name, db.now_str()))
+                    class_id = cur.lastrowid
+                cur = conn.execute(
+                    'INSERT INTO class_members(class_id,user_id,created_at) VALUES(?,?,?) '
+                    'ON CONFLICT(class_id,user_id) DO NOTHING', (class_id, user_id, db.now_str()))
+                if cur.rowcount:
+                    joined += 1
+                    reused += action != 'created'
+                else:
+                    already_members += 1
+                    skipped += 1
+                    issues.append(dict(issue, kind='skip', reason='该学生已在班级中'))
+            elif action not in ('created', 'updated'):
                 skipped += 1
-                reason = '管理员账号已跳过' if existing['role'] == 'admin' else '账号已存在'
-                issues.append(dict(issue, kind='skip', reason=reason))
-                continue
-            if pwd not in hash_cache:
-                hash_cache[pwd] = db.hash_password(pwd)
-            if existing:
-                conn.execute('UPDATE users SET password=? WHERE id=?', (hash_cache[pwd], existing['id']))
-                conn.execute('DELETE FROM sessions WHERE user_id=?', (existing['id'],))
-                updated += 1
-            else:
-                conn.execute(
-                    "INSERT INTO users(username,password,display_name,real_name,name_locked,role,status,created_at) "
-                    "VALUES(?,?,?,?,?,'user',?,?)",
-                    (username, hash_cache[pwd], name or username, name, int(bool(name)), status, db.now_str()))
-                created += 1
-    return {'created': created, 'updated': updated, 'skipped': skipped, 'total': len(body_rows),
-            'issues': issues[:300], 'issue_count': len(issues)}
+                reasons = {'existing': '该 UID 和姓名对应的账号已存在，已跳过',
+                           'linked': '已为原有同名账号绑定 UID，未新增账号', 'legacy_skip': '账号已存在，已跳过'}
+                issues.append(dict(issue, kind='skip', reason=reasons[action]))
+    result = {'created': created, 'updated': updated, 'skipped': skipped, 'total': len(body_rows),
+              'issues': issues[:300], 'issue_count': len(issues)}
+    if class_name:
+        result.update(class_id=class_id, class_name=class_name, joined=joined, reused=reused,
+                      already_members=already_members)
+    return result
 
 
 # =====================================================================
@@ -2404,7 +2525,7 @@ def api_admin_plagiarism(req):
         need(p, '题目不存在', 404)
         subs = db.rows(conn.execute(
             'SELECT s.id,s.user_id,s.status,s.score,s.time_used,s.created_at,s.code, '
-            'u.display_name,u.username FROM submissions s JOIN users u ON u.id=s.user_id '
+            f'{_visible_name(True)} AS display_name,u.username FROM submissions s JOIN users u ON u.id=s.user_id '
             "WHERE s.problem_id=? AND s.status NOT IN ('PD','JD') "
             "ORDER BY (s.status='AC') DESC, s.score DESC, s.id DESC", (pid,)))
         chosen, seen = [], set()
@@ -2534,7 +2655,8 @@ def api_admin_export_grades(req):
                 'SELECT ap.problem_id, p.title, p.difficulty FROM assignment_problems ap '
                 'JOIN problems p ON p.id=ap.problem_id WHERE ap.assignment_id=? ORDER BY ap.id', (aid,)))
             cids = [int(x) for x in jl(a.get('class_ids'), []) if str(x).isdigit()]
-            sql = "SELECT id,username,display_name FROM users WHERE status='active' AND role='user'"
+            sql = (f"SELECT id,username,{_visible_name(True)} AS display_name FROM users u "
+                   "WHERE status='active' AND role='user'")
             params = []
             if cids:
                 sql += ' AND id IN (SELECT user_id FROM class_members WHERE class_id IN (%s))' % ','.join('?' * len(cids))
@@ -2589,7 +2711,7 @@ def api_admin_export_grades(req):
                 raise ApiError('竞赛 ID 不正确')
             c = db.one(conn.execute('SELECT * FROM contests WHERE id=?', (cid,)))
             need(c, '竞赛不存在', 404)
-            data = compute_standings(conn, c)
+            data = compute_standings(conn, c, is_admin=True)
             probs = db.rows(conn.execute(
                 'SELECT alias, problem_id, p.title FROM contest_problems cp JOIN problems p ON p.id=cp.problem_id '
                 'WHERE cp.contest_id=? ORDER BY cp.id', (cid,)))
@@ -2622,7 +2744,7 @@ def api_admin_export_grades(req):
 
         # 全站总成绩
         users = db.rows(conn.execute(
-            "SELECT id,username,display_name,points,created_at,last_login FROM users "
+            f"SELECT id,username,{_visible_name(True)} AS display_name,points,created_at,last_login FROM users u "
             "WHERE status='active' AND role='user' ORDER BY points DESC, id ASC"))
         stats = {}
         for r in conn.execute(

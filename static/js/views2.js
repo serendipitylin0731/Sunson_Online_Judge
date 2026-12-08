@@ -221,7 +221,7 @@
           <td><span class="medal ${u.rank <= 3 ? 'm' + u.rank : ''}">${u.rank}</span></td>
           <td><div class="flex">
             <div><div class="cell-title">${A.esc(u.display_name)}</div>
-            <div class="cell-sub">@${A.esc(u.username)}</div></div></div></td>
+            ${A.isAdmin() ? `<div class="cell-sub">@${A.esc(u.username)}</div>` : ''}</div></div></td>
           <td class="small muted">${A.esc(u.level)}</td>
           <td class="num small">${u.solved}</td>
           <td class="num"><b style="color:var(--amber)">${u.points}</b></td>
@@ -376,8 +376,8 @@
       box.innerHTML = `<div class="card"><div class="card-head"><h3>个人资料</h3></div>
         <form class="card-body" id="profileForm" onsubmit="event.preventDefault(); V.saveProfile(this)">
           <div class="form-grid">
-            ${u.name_locked ? '' : `<div class="field"><label class="label" for="pfName">昵称</label>
-              <input class="input" id="pfName" name="display_name" required maxlength="20" value="${A.esc(u.display_name)}"></div>`}
+            <div class="field"><label class="label" for="pfName">昵称</label>
+              <input class="input" id="pfName" name="display_name" required maxlength="20" value="${A.esc(u.display_name)}"></div>
             <div class="field"><label class="label" for="pfRealName">真实姓名</label>
               <input class="input" id="pfRealName" name="real_name" autocomplete="name" maxlength="20" value="${A.esc(u.real_name || '')}"
                 ${u.name_locked ? 'readonly aria-describedby="pfNameLocked"' : 'placeholder="选填"'}>
@@ -400,8 +400,7 @@
 
   V.saveProfile = async function (form) {
     const fields = form.elements;
-    const data = { email: fields.email.value.trim(), bio: fields.bio.value.trim() };
-    if (fields.display_name) data.display_name = fields.display_name.value.trim();
+    const data = { display_name: fields.display_name.value.trim(), email: fields.email.value.trim(), bio: fields.bio.value.trim() };
     if (!fields.real_name.readOnly) data.real_name = fields.real_name.value.trim();
     const submit = form.querySelector('[type="submit"]');
     submit.disabled = true;
@@ -498,14 +497,24 @@
     const d = await A.get('/api/admin/overview');
     const s = d.stats;
     const box = document.getElementById('adBody');
-    const statusName = { AC: '通过', WA: '答案错误', TLE: '超时', MLE: '超出内存限制', RE: '运行错误', CE: '语法错误', PD: '等待' };
+    const statusName = { AC: '通过', WA: '答案错误', TLE: '超时', MLE: '超出内存限制', RE: '运行错误', CE: '语法错误', PD: '等待', JD: '评测中' };
     const maxC = Math.max(1, ...d.by_status.map((x) => x.c));
     box.innerHTML = `
-      <div class="grid grid-4" style="margin-bottom:18px">
-        <div class="stat"><div class="ico">${A.icon('user', 19)}</div><div><b>${s.users}</b><span>注册用户${s.pending_users ? ' · ' + s.pending_users + ' 待审核' : ''}</span></div></div>
-        <div class="stat"><div class="ico">${A.icon('list', 19)}</div><div><b>${s.problems}</b><span>题目</span></div></div>
-        <div class="stat"><div class="ico">${A.icon('code', 19)}</div><div><b>${s.submissions}</b><span>提交（近 24h ${s.today_submissions}）</span></div></div>
-        <div class="stat"><div class="ico">${A.icon('gift', 19)}</div><div><b>${s.pending_redemptions}</b><span>待处理兑换</span></div></div>
+      <div class="admin-overview-summary">
+        <div class="admin-overview-stats">
+          <div class="stat"><div class="ico">${A.icon('user', 19)}</div><div><b>${s.users}</b><span>注册用户${s.pending_users ? ' · ' + s.pending_users + ' 待审核' : ''}</span></div></div>
+          <div class="stat"><div class="ico">${A.icon('list', 19)}</div><div><b>${s.problems}</b><span>题目</span></div></div>
+          <div class="stat"><div class="ico">${A.icon('code', 19)}</div><div><b>${s.submissions}</b><span>提交（近 24h ${s.today_submissions}）</span></div></div>
+          <div class="stat"><div class="ico">${A.icon('gift', 19)}</div><div><b>${s.pending_redemptions}</b><span>待处理兑换</span></div></div>
+        </div>
+        <div class="card"><div class="card-head"><h3>评测状态分布</h3></div>
+          <div class="card-body admin-overview-chart">
+            ${d.by_status.length ? d.by_status.map((x) => `<div class="admin-overview-status small">
+              <span>${A.esc(statusName[x.status] || x.status)}</span>
+              <div class="progress" aria-hidden="true"><i style="width:${Math.round(x.c / maxC * 100)}%"></i></div>
+              <span class="num muted">${x.c}</span>
+            </div>`).join('') : '<p class="muted small">暂无数据</p>'}
+          </div></div>
       </div>
       ${d.admin_default_password ? `<div class="card" style="margin-bottom:18px;border-color:var(--red-line);background:var(--red-soft)">
         <div class="card-body" style="padding:14px 18px">
@@ -518,16 +527,7 @@
           <span class="badge warn">待处理</span> 有 <b>${s.pending_users}</b> 个注册申请等待审核
           <button class="btn btn-sm btn-primary" style="margin-left:10px" onclick="V.adminTab='users';V.admin()">去审核</button>
         </div></div>` : ''}
-      <div class="grid grid-2">
-        <div class="card"><div class="card-head"><h3>评测状态分布</h3></div>
-          <div class="card-body">
-            ${d.by_status.length ? d.by_status.map((x) => `<div style="margin-bottom:10px">
-              <div class="flex small"><span>${statusName[x.status] || x.status}</span>
-                <span class="right muted">${x.c}</span></div>
-              <div class="progress" style="margin-top:4px"><i style="width:${Math.round(x.c / maxC * 100)}%"></i></div>
-            </div>`).join('') : '<p class="muted small">暂无数据</p>'}
-          </div></div>
-        <div class="card"><div class="card-head"><h3>最近提交</h3></div>
+      <div class="card"><div class="card-head"><h3>最近提交</h3></div>
           <div class="table-wrap"><table class="tbl">
             <thead><tr><th style="width:56px">状态</th><th>题目</th><th style="width:88px">用户</th>
               <th class="num" style="width:96px">时间</th></tr></thead>
@@ -535,8 +535,7 @@
               <td>${A.statusBadge(r.status)}</td><td class="cell-title">${A.esc(r.problem_title)}</td>
               <td class="small" style="word-break:break-all">${A.esc(r.display_name)}</td>
               <td class="num small muted" style="white-space:nowrap">${A.fmtTime(r.created_at)}</td></tr>`).join('')}</tbody>
-          </table></div></div>
-      </div>`;
+          </table></div></div>`;
   };
 
   // ---------- 题目管理
@@ -956,9 +955,9 @@
       ${pending.length ? `<div class="card" style="margin-bottom:16px;border-color:var(--amber-line)">
         <div class="card-head"><h3>待审核注册申请（${pending.length}）</h3></div>
         <div class="table-wrap"><table class="tbl">
-          <thead><tr><th>用户名</th><th>昵称</th><th>邮箱</th><th>申请时间</th><th class="num"></th></tr></thead>
+          <thead><tr><th>用户名</th><th>姓名 / 昵称</th><th>邮箱</th><th>申请时间</th><th class="num"></th></tr></thead>
           <tbody>${pending.map((u) => `<tr>
-            <td class="mono">${A.esc(u.username)}</td><td>${A.esc(u.display_name)}</td>
+            <td class="mono">${A.esc(u.username)}</td><td>${A.esc(u.real_name || u.display_name)}</td>
             <td class="small muted">${A.esc(u.email || '—')}</td>
             <td class="small muted">${A.fmtDate(u.created_at)}</td>
             <td class="num">
@@ -974,7 +973,7 @@
               <option value="">全部班级</option>
               ${classes.map((c) => `<option value="${c.id}" ${String(c.id) === String(cid) ? 'selected' : ''}>${A.esc(c.name)}（${c.member_count}）</option>`).join('')}
             </select>
-            <input class="input filter-search" id="uSearch" placeholder="搜索用户名 / 昵称，回车确认"
+            <input class="input filter-search" id="uSearch" placeholder="搜索姓名 / 账号 / UID"
               aria-label="搜索用户" value="${A.esc(kw)}"
               onkeydown="if(event.key==='Enter')V.adSearchUser(this.value)">
             <a class="btn btn-sm" href="/api/admin/export/grades?scope=overall">导出总成绩</a>
@@ -1006,8 +1005,8 @@
               ${V._usel.has(u.id) ? 'checked' : ''} ${u.role === 'admin' ? 'disabled title="管理员账号不参与批量操作"' : ''}
               onchange="V.uselOne(${u.id}, this.checked)"></td>
             <td><div class="flex">
-              <div><div class="cell-title">${A.esc(u.display_name)}</div>
-              <div class="cell-sub">@${A.esc(u.username)}</div></div></div></td>
+              <div><div class="cell-title">${A.esc(u.real_name || u.display_name)}</div>
+              <div class="cell-sub">@${A.esc(u.username)}${u.uid ? ` · UID ${A.esc(u.uid)}` : ''}</div></div></div></td>
             <td>${u.role === 'admin' ? '<span class="badge primary">管理员</span>' : '<span class="badge">学生</span>'}</td>
             <td>${{ active: '<span class="badge ok">正常</span>', pending: '<span class="badge warn">待审核</span>',
               banned: '<span class="badge err">已封禁</span>' }[u.status] || u.status}</td>
@@ -1018,7 +1017,8 @@
             <td class="num"><b style="color:var(--amber)">${u.points}</b></td>
             <td class="small muted">${A.fmtDate(u.created_at)}</td>
             <td class="num">
-              <button class="btn btn-sm btn-ghost" onclick="V.adAdjust(${u.id},'${A.esc(u.display_name)}')">调积分</button>
+              <button class="btn btn-sm btn-ghost" data-name="${A.esc(u.real_name || u.display_name)}"
+                onclick="V.adAdjust(${u.id}, this.dataset.name)">调积分</button>
               <button class="btn btn-sm btn-ghost" onclick="V.adResetPw(${u.id})">重置密码</button>
               ${u.role === 'admin'
                 ? (u.id !== A.user.id ? `<button class="btn btn-sm btn-ghost" onclick="V.adUserAct(${u.id},'set_role','user')">降为学生</button>` : '')
@@ -1129,9 +1129,10 @@
     const list = await A.get('/api/classes');
     const box = document.getElementById('adBody');
     box.innerHTML = `
-      <div class="flex" style="margin-bottom:14px">
+      <div class="flex" style="margin-bottom:14px;flex-wrap:wrap;gap:8px">
         <span class="small muted">共 ${list.length} 个班级 · 作业可以按班级下发，只有本班学生能看到</span>
-        <button class="btn btn-primary btn-sm right" onclick="V.classForm()">+ 新建班级</button>
+        <button class="btn btn-sm right" onclick="V.importUsers(true)">导入班级</button>
+        <button class="btn btn-primary btn-sm" onclick="V.classForm()">+ 新建班级</button>
       </div>
       ${list.length ? `<div class="grid grid-3">${list.map((c) => `
         <div class="card">
@@ -1206,17 +1207,17 @@
       body: `
         <div class="flex" style="margin-bottom:12px;flex-wrap:wrap">
           <div class="search-box" style="flex:1;max-width:280px">${A.icon('search', 15)}
-            <input class="input" id="cmSearch" placeholder="搜索姓名 / 用户名" oninput="V.cmFilter(this.value)"></div>
+            <input class="input" id="cmSearch" placeholder="搜索姓名 / 用户名 / UID" oninput="V.cmFilter(this.value)"></div>
           <span class="small muted right">已选 <b id="cmCount">${sel.size}</b> / ${students.length} 人</span>
         </div>
         <div class="cm-list" id="cmList">
           ${students.map((u) => `
-            <label class="check cm-row" data-kw="${A.esc((u.username + ' ' + u.display_name).toLowerCase())}">
+            <label class="check cm-row" data-kw="${A.esc([u.username, u.display_name, u.real_name, u.uid].join(' ').toLowerCase())}">
               <input type="checkbox" data-id="${u.id}" ${sel.has(u.id) ? 'checked' : ''} onchange="V.cmToggle(${u.id}, this.checked)">
 
               <span style="flex:1;min-width:0">
-                <span class="cell-title">${A.esc(u.display_name)}</span>
-                <span class="cell-sub">@${A.esc(u.username)}</span>
+                <span class="cell-title">${A.esc(u.real_name || u.display_name)}</span>
+                <span class="cell-sub">@${A.esc(u.username)}${u.uid ? ` · UID ${A.esc(u.uid)}` : ''}</span>
               </span>
               ${u.classes && u.classes.length ? `<span class="tag">${A.esc(u.classes[0])}</span>` : ''}
             </label>`).join('') || '<div class="muted small" style="padding:16px">还没有学生账号</div>'}
@@ -1646,90 +1647,95 @@
   }
 
   // ---------- 批量导入学生（Excel / CSV）
-  V.importUsers = function () {
-    A.modal({
-      title: '批量导入学生账号',
+  V.importUsers = function (isClass = false) {
+    const modal = A.modal({
+      title: isClass ? '导入班级' : '批量导入学生账号',
       size: 'lg',
       body: `
+        <form id="studentImportForm">
         <a class="btn btn-sm" href="/api/admin/users/template" download>下载 Excel 模板</a>
-        <p class="hint">每行填写账号名、密码，最后一列姓名可选。填入的姓名将在导入后锁定。</p>
+        <p class="hint">填写姓名和 UID。新账号还需填写账号名和密码。昵称选填，留空时自动生成 12 位字母数字昵称。</p>
+        <p class="hint">UID 推荐 6 位数字，由两位年级、两位班级和两位学号组成，例如 <code>070305</code>。模板中的 UID 列已设置为文本。</p>
+        ${isClass ? `<div class="field">
+          <label class="label" for="impClassName">班级名称</label>
+          <input class="input" id="impClassName" name="class_name" maxlength="30" required placeholder="例如：高一（1）班">
+          <div class="hint">已有同名班级时追加成员。UID 和姓名匹配的学生直接加入班级。</div>
+        </div>` : '<p class="hint">UID 和姓名匹配的已有账号会跳过。若要给旧账号补 UID，请填写原账号名和姓名。</p>'}
         <div class="field">
-          <label class="label" for="impFile">账号表格</label>
-          <input class="input" type="file" id="impFile" accept=".xlsx,.csv">
+          <label class="label" for="impFile">学生名单（Excel 或 CSV）</label>
+          <input class="input" type="file" id="impFile" name="file" accept=".xlsx,.csv" required>
         </div>
         <div class="form-grid">
-          <div class="field"><label class="label" for="impDup">重复账号</label>
-            <select class="select" id="impDup">
+          ${isClass ? '' : `<div class="field"><label class="label" for="impDup">旧表重复账号（无 UID）</label>
+            <select class="select" id="impDup" name="on_duplicate">
               <option value="skip">跳过</option><option value="update">更新密码</option>
-            </select></div>
-          <div class="field"><label class="label" for="impStatus">导入后状态</label>
-            <select class="select" id="impStatus">
+            </select></div>`}
+          <div class="field"><label class="label" for="impStatus">新账号状态</label>
+            <select class="select" id="impStatus" name="status">
               <option value="active">正常，可立即登录</option><option value="pending">待审核</option>
             </select></div>
         </div>
+        </form>
         <div id="impResult"></div>`,
       footer: `<button class="btn" onclick="App.closeModal()">关闭</button>
-               <button class="btn btn-primary" id="impBtn" onclick="V.doImportUsers()">开始导入</button>`,
+               <button class="btn btn-primary" id="impBtn" type="submit" form="studentImportForm">开始导入</button>`,
     });
-    V._importing = false;
+    const form = modal.querySelector('#studentImportForm');
+    const button = modal.querySelector('#impBtn');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (button.disabled) return;
+      const file = form.elements.file.files[0];
+      if (!file || file.size > 8 * 1024 * 1024) return A.toast('请选择不超过 8 MB 的表格', 'err');
+      const fields = new FormData(form);
+      button.disabled = true;
+      button.textContent = '导入中…';
+      try {
+        const r = await A.api('POST', isClass ? '/api/admin/classes/import' : '/api/admin/users/import', fields);
+        if (modal.isConnected) renderStudentImportResult(modal.querySelector('#impResult'), r);
+        A.toast(isClass ? `导入完成，${r.joined} 名学生加入班级` : `导入完成，新增 ${r.created} 个账号`);
+        if (isClass && V.adminTab === 'classes') V.adClasses();
+        if (!isClass && V.adminTab === 'users') V.adUsers();
+      } catch (e) {
+        A.toast(e.message, 'err');
+      } finally {
+        button.disabled = false;
+        button.textContent = '继续导入';
+      }
+    });
   };
 
-  V.doImportUsers = async function () {
-    if (V._importing) return;
-    const input = document.getElementById('impFile');
-    const file = input && input.files && input.files[0];
-    if (!file) return A.toast('请先选择要导入的表格文件', 'err');
-    if (file.size > 8 * 1024 * 1024) return A.toast('文件不能超过 8MB', 'err');
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('on_duplicate', document.getElementById('impDup').value);
-    fd.append('status', document.getElementById('impStatus').value);
-    const btn = document.getElementById('impBtn');
-    V._importing = true;
-    btn.disabled = true; btn.textContent = '导入中…';
-    try {
-      const r = await A.api('POST', '/api/admin/users/import', fd);
-      V.importResult(r);
-      A.toast(r.created || r.updated ? `导入完成：新增 ${r.created} 个账号` : '没有新增账号');
-      V.adUsers();
-    } catch (e) {
-      A.toast(e.message, 'err');
-    } finally {
-      V._importing = false;
-      if (document.body.contains(btn)) { btn.disabled = false; btn.textContent = '继续导入'; }
-    }
-  };
-
-  V.importResult = function (r) {
-    const box = document.getElementById('impResult');
-    if (!box) return;
+  function renderStudentImportResult(box, r) {
     const issues = r.issues || [];
-    const kinds = { error: '<span class="badge err">失败</span>', skip: '<span class="badge">跳过</span>',
-      warn: '<span class="badge warn">提醒</span>' };
+    const kinds = { error: '<span class="badge err">失败</span>', skip: '<span class="badge">跳过</span>' };
     box.innerHTML = `
       <div class="card" style="margin-top:18px">
-        <div class="card-head"><h3>导入结果</h3>
+        <div class="card-head"><h3>导入结果${r.class_name ? ` · ${A.esc(r.class_name)}` : ''}</h3>
           <span class="small muted right">共读取 ${r.total} 行</span></div>
         <div class="card-body" style="padding:16px 18px">
           <div class="flex" style="gap:30px;flex-wrap:wrap">
             <div class="stat"><b style="color:var(--green)">${r.created}</b><span>新增账号</span></div>
-            <div class="stat"><b style="color:var(--blue)">${r.updated}</b><span>已更新</span></div>
-            <div class="stat"><b style="color:var(--amber)">${r.skipped}</b><span>跳过</span></div>
-            <div class="stat"><b>${r.issue_count}</b><span>问题行</span></div>
+            ${r.class_name ? `<div class="stat"><b>${r.joined}</b><span>加入班级</span></div>
+              <div class="stat"><b>${r.reused}</b><span>其中已有账号</span></div>
+              <div class="stat"><b>${r.already_members}</b><span>已在班级</span></div>`
+              : `<div class="stat"><b>${r.updated}</b><span>密码已更新</span></div>
+              <div class="stat"><b>${r.skipped}</b><span>跳过</span></div>`}
           </div>
         </div>
         ${issues.length ? `<div class="table-wrap" style="border-top:1px solid var(--border)">
           <table class="tbl">
-            <thead><tr><th style="width:70px">行号</th><th style="width:160px">用户名</th>
+            <thead><tr><th style="width:70px">行号</th><th>UID</th><th>账号名</th>
               <th style="width:80px">类型</th><th>说明</th></tr></thead>
             <tbody>${issues.map((i) => `<tr>
               <td class="num small">${i.row}</td>
+              <td class="mono small">${A.esc(i.uid || '—')}</td>
               <td class="mono small">${A.esc(i.username || '—')}</td>
               <td>${kinds[i.kind] || A.esc(i.kind)}</td>
               <td class="small">${A.esc(i.reason)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+        ${r.issue_count > issues.length ? `<p class="card-body tight small muted">共 ${r.issue_count} 条结果，显示前 ${issues.length} 条。</p>` : ''}
       </div>`;
     if (box.scrollIntoView) box.scrollIntoView({ block: 'nearest' });
-  };
+  }
 
   // ---------- 竞赛管理
   V.adContests = async function () {
