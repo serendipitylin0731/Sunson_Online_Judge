@@ -342,7 +342,7 @@
         </div>
       </div>
 
-      <div class="tabs profile-tabs">
+      <div class="tabs">
         <button class="tab ${tab === 'set' ? 'on' : ''}" onclick="V.profile()">账号设置</button>
         <button class="tab ${tab === 'subs' ? 'on' : ''}" onclick="V.profile('subs')">我的提交</button>
         ${isAdmin ? `<a class="tab" href="#/mall">商城商品</a><a class="tab" href="#/redemptions">学生兑换</a>`
@@ -486,7 +486,7 @@
     view().innerHTML = `
       <div class="page-head"><div><h1>管理后台</h1><p>维护题库、竞赛、作业和资料</p></div>
         <div class="right small muted">当前管理员：${A.esc(A.user.display_name)}</div></div>
-      <div class="tabs pill" style="flex-wrap:wrap">
+      <div class="tabs pill">
         ${ATABS.map(([k, t]) => `<button class="tab ${V.adminTab === k ? 'on' : ''}"
           onclick="V.adminTab='${k}';V.admin()">${t}</button>`).join('')}
       </div>

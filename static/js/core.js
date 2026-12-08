@@ -399,10 +399,7 @@
     const nav = document.getElementById('nav');
     if (!nav) return;
     const admin = App.isAdmin();
-    const profile = { h: '#/profile', t: '个人中心', i: 'user', key: 'profile' };
-    const items = admin ? [
-      { h: '#/admin', t: '管理后台', i: 'shield', key: 'admin' }, profile,
-    ] : [
+    const items = [
       { h: '#/', t: '首页', i: 'home', key: 'home' },
       { h: '#/problems', t: '题库', i: 'list', key: 'problems' },
       { h: '#/discuss', t: '讨论区', i: 'chat', key: 'discuss' },
@@ -412,19 +409,20 @@
       { sep: '我的' },
       { h: '#/points', t: '积分与排行', i: 'coin', key: 'points' },
       { h: '#/mall', t: '积分商城', i: 'gift', key: 'mall' },
-      profile,
     ];
-    nav.classList.toggle('admin-nav', admin);
 
     const seg = (location.hash || '#/').replace(/^#\/?/, '').split('?')[0].split('/')[0] || 'home';
     const ALIAS = { problem: 'problems', submission: 'submissions', contest: 'contests', assignment: 'assignments' };
-    const cur = admin && ['mall', 'redemptions'].includes(seg) ? 'profile'
-      : admin && seg === 'points' ? 'admin' : ALIAS[seg] || seg;
-    nav.innerHTML = items.map((it) => {
+    const cur = admin && seg === 'redemptions' ? 'profile' : ALIAS[seg] || seg;
+    const renderItem = (it) => {
       if (it.sep) return `<div class="nav-group">${it.sep}</div>`;
       const active = it.key === cur || (it.key === 'home' && seg === 'home');
       return `<a class="nav-item${active ? ' active' : ''}" href="${it.h}" aria-label="${it.t}" title="${it.t}">${icon(it.i, 17)}<span>${it.t}</span></a>`;
-    }).join('');
+    };
+    const profile = renderItem({ h: '#/profile', t: '个人中心', i: 'user', key: 'profile' });
+    const accountLinks = admin ? `<div class="nav-group">管理</div><div class="admin-nav">
+      ${renderItem({ h: '#/admin', t: '管理后台', i: 'shield', key: 'admin' })}${profile}</div>` : profile;
+    nav.innerHTML = items.map(renderItem).join('') + accountLinks;
 
     const help = document.getElementById('sidebarHelp');
     help.classList.toggle('active', cur === 'help');
@@ -541,11 +539,6 @@
       App.requireLogin();
       return;
     }
-    if (path === '/' && App.isAdmin()) {
-      App.go('#/admin', true);
-      return;
-    }
-
     let matched = false;
     for (const [re, fn] of ROUTES) {
       const m = path.match(re);

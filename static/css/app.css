@@ -527,10 +527,10 @@ table.tbl td.center, table.tbl th.center { text-align: center; }
 .chip.on { background: var(--primary-soft); border-color: var(--primary-line); color: var(--primary); font-weight: 600; }
 
 /* ---------------- Tabs ---------------- */
-.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin-bottom: 18px; overflow-x: auto; }
+.tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
 .tab {
-  padding: 10px 14px; font-size: 13.5px; font-weight: 550; color: var(--muted);
-  cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+  padding: 10px 14px; font-size: 13.5px; line-height: 1.45; font-weight: 550; color: var(--muted);
+  cursor: pointer; border-bottom: 2px solid transparent;
   white-space: nowrap; transition: color .14s, border-color .14s;
   background: none; border-top: 0; border-left: 0; border-right: 0; font-family: inherit;
 }
@@ -539,7 +539,6 @@ table.tbl td.center, table.tbl th.center { text-align: center; }
 .tabs.pill { border: 0; gap: 6px; margin-bottom: 16px; }
 .tabs.pill .tab { border: 0; border-radius: 8px; padding: 7px 12px; margin: 0; }
 .tabs.pill .tab.on { background: var(--primary-soft); }
-.profile-tabs .tab { margin-bottom: 0; }
 
 /* ---------------- 进度 ---------------- */
 .progress { height: 6px; border-radius: 999px; background: var(--gray-soft); overflow: hidden; }
