@@ -500,22 +500,22 @@ ${text}</textarea></div>
       <div class="editor">
         <div class="template-code">${html.join('')}</div>
       </div>
-      <div class="hint">只填写可编辑区域。自由编辑区的基础缩进由系统补齐。</div>
       ${editorSubmitActions(p)}`;
+    const fields = Array.from(box.querySelectorAll('[data-region]'));
     function save() {
-      const answers = Array.from(box.querySelectorAll('[data-region]'), (field) => field.value);
+      const answers = fields.map((field) => field.value);
       try { localStorage.setItem(key, JSON.stringify({ version: p.editor.version, answers })); }
       catch { /* 不影响当前提交 */ }
     }
     document.getElementById('resetTemplate').onclick = () => {
-      for (const [i, field] of Array.from(box.querySelectorAll('[data-region]')).entries()) {
+      for (const [i, field] of fields.entries()) {
         field.value = regions[i].text || '';
         field.dispatchEvent(new Event('input'));
       }
       save();
-      box.querySelector('[data-region]').focus();
+      fields[0]?.focus();
     };
-    for (const field of box.querySelectorAll('[data-region]')) {
+    for (const field of fields) {
       field.addEventListener('input', () => {
         if (field.classList.contains('template-blank')) field.parentElement.dataset.answer = field.value;
         save();
@@ -538,6 +538,17 @@ ${text}</textarea></div>
         }
       });
     }
+    const blanks = fields.filter((field) => field.classList.contains('template-blank'));
+    blanks.forEach((field, i) => {
+      field.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const next = blanks[i + (event.key === 'ArrowUp' ? -1 : 1)];
+        if (!next) return;
+        event.preventDefault();
+        next.focus();
+      });
+    });
   }
 
   V.clearCode = function () {
