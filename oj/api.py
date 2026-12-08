@@ -18,7 +18,6 @@ import threading
 import traceback
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from urllib.parse import quote
 
 from . import code_template, db, judge, plagiarism, problem_import, xlsx
 
@@ -1977,9 +1976,9 @@ def api_admin_users_import(req):
 @route('GET', r'/api/admin/problems/template', auth='admin')
 @route('GET', r'/api/admin/problems/template\.md', auth='admin')
 def api_admin_problem_markdown_template(req):
-    template = Path(db.BASE_DIR) / 'templates' / '题目标题.md'
+    template = Path(db.BASE_DIR) / 'templates' / 'problem-template.md'
     return RawResponse(template.read_bytes(), 'text/markdown; charset=utf-8', {
-        'Content-Disposition': "attachment; filename=problem_template.md; filename*=UTF-8''" + quote(template.name),
+        'Content-Disposition': f'attachment; filename="{template.name}"',
     })
 
 
@@ -1987,15 +1986,15 @@ def api_admin_problem_markdown_template(req):
 def api_admin_problem_fill_template(req):
     filename = req.params[0]
     names = {
-        'sample-fill.zip': '统计偶数的个数-填空样板.zip',
-        'sample-fill-blanks.zip': '拆分两位数-按空计分样板.zip',
-        'template-fill-tests.md': '统计偶数的个数.md',
-        'template-fill-blanks.md': '拆分两位数.md',
+        'sample-fill.zip': 'count-evens-sample.zip',
+        'sample-fill-blanks.zip': 'split-digits-sample.zip',
+        'template-fill-tests.md': 'count-evens.md',
+        'template-fill-blanks.md': 'split-digits.md',
     }
     sample = Path(db.BASE_DIR) / 'templates' / names[filename]
     content_type = 'text/markdown; charset=utf-8' if sample.suffix == '.md' else 'application/zip'
     return RawResponse(sample.read_bytes(), content_type, {
-        'Content-Disposition': "attachment; filename=%s; filename*=UTF-8''%s" % (filename, quote(sample.name)),
+        'Content-Disposition': f'attachment; filename="{sample.name}"',
     })
 
 

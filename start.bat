@@ -33,7 +33,7 @@ if /i "%~1"=="--lan" goto :lan
 "%PYEXE%" %PYARGS% -c "from tools.lan_setup import port_busy; raise SystemExit(3 if port_busy(8000) else 0)"
 if errorlevel 1 (
   set "RESULT=%ERRORLEVEL%"
-  if errorlevel 3 echo [提示] 8000 端口已被占用，请查看现有服务，或使用一键配置局域网.bat --port 8080。
+  if errorlevel 3 echo [提示] 8000 端口已被占用，请查看现有服务，或使用setup-lan.bat --port 8080。
   goto :finish
 )
 "%PYEXE%" %PYARGS% app.py 8000 --open

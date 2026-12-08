@@ -1471,7 +1471,7 @@
 
           <div id="pimpBatch" hidden>
             <div class="pimp-guide">
-              <p>每道题用一个 <code>题目标题.md</code>。配套数据包与题面放在同一目录，使用相同的文件名主体。</p>
+              <p>每道题使用一份 Markdown 题面，文件名主体为题目标题。配套数据包与题面放在同一目录，使用相同的文件名主体。</p>
               <dl class="pimp-batch-types">
                 <div><dt>普通编程题</dt><dd>数据包根目录放 <code>main.py</code> 和成对的 <code>.in</code>、<code>.out</code>。</dd></div>
                 <div><dt>代码填空 · 测试点计分</dt><dd>题面包含「代码模板」，数据包也须提供通过测试的 <code>main.py</code>。</dd></div>
@@ -1479,13 +1479,13 @@
               </dl>
               <details class="pimp-example">
                 <summary>查看题目包目录示例</summary>
-                <pre class="code">周练.zip
-├─ 两数之和.md
-├─ 两数之和.zip          内含 main.py、1.in、1.out
-├─ 统计偶数的个数.md
-├─ 统计偶数的个数.zip    内含 main.py、1.in、1.out
-├─ 拆分两位数.md
-└─ 拆分两位数.zip        内含 1.txt、2.txt</pre>
+                <pre class="code">weekly-set.zip
+├─ sum.md
+├─ sum.zip          内含 main.py、1.in、1.out
+├─ count-evens.md
+├─ count-evens.zip    内含 main.py、1.in、1.out
+├─ split-digits.md
+└─ split-digits.zip        内含 1.txt、2.txt</pre>
               </details>
               <div class="pimp-links">
                 <a href="${PROBLEM_IMPORT_URL}template.md" download>普通题 Markdown 模板</a>
