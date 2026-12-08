@@ -1,9 +1,12 @@
 ---
+# 本样板按测试点计分。整包的根目录包含题面、main.py 和配对的 .in、.out 文件。
+# 导入后可在「编辑题目 → 分项分值」设置各测试点的分值。
 difficulty: 水题
 tags: 模拟, 数学
 time_limit: 1000
 memory_limit: 256
 source: 代码填空样板
+score_mode: tests
 visible: true
 contest_only: false
 ---
@@ -35,6 +38,8 @@ contest_only: false
 ## 提示
 
 一个整数能被 $2$ 整除时，它就是偶数。$0$ 也是偶数。
+
+每个空填写一个单行 Python 表达式。填写后可点击「运行样例测评」检查本题样例。单行填空中出现半角或全角分号会判为 `VOID`（违规）。
 
 ## 代码模板
 
