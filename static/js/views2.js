@@ -33,7 +33,9 @@
 
   V.resources = async function () {
     A.setCrumb([{ t: '资料' }]);
+    const query = A.query;
     const d = await A.get('/api/resources');
+    if (A.route !== '/resources' || A.query !== query) return;
     const st = V.rState;
     const cats = ['', ...(d.categories || [])];
     const items = d.items.filter((r) => {
@@ -45,7 +47,7 @@
     view().innerHTML = `
       <div class="page-head">
         <div><h1>学习资料</h1><p>课件、题解、模板等教学资源，管理员可直接上传文件或收藏链接</p></div>
-        <div class="right">${A.isAdmin() ? '<button class="btn btn-primary" onclick="V.uploadResource()">+ 上传资料</button>' : ''}</div>
+        <div class="right">${A.isAdmin() ? '<button class="btn btn-primary" onclick="V.uploadResource()">上传资料 / 收藏链接</button>' : ''}</div>
       </div>
 
       <div class="card" style="margin-bottom:16px"><div class="card-body" style="padding:12px 16px">
@@ -126,6 +128,7 @@
   };
 
   V.doUploadResource = async function () {
+    const modal = document.querySelector('#modalRoot .modal');
     const fd = new FormData();
     fd.append('title', document.getElementById('rsTitle').value.trim());
     fd.append('category', document.getElementById('rsCat').value.trim() || '学习资料');
@@ -140,26 +143,48 @@
     }
     try {
       await A.api('POST', '/api/admin/resources', fd);
-      A.closeModal(); A.toast('已保存'); V.resources();
+      if (modal?.isConnected) A.closeModal();
+      A.toast('已保存');
+      if (A.route === '/resources') await V.resources();
     } catch (e) { A.toast(e.message, 'err'); }
   };
 
   V.delResource = async function (id) {
     if (!(await A.confirm('删除后文件也会一并删除，确定吗？', { danger: true, okText: '删除' }))) return;
-    await A.del('/api/admin/resources/' + id);
-    A.toast('已删除'); V.resources();
+    try {
+      await A.del('/api/admin/resources/' + id);
+      A.toast('已删除');
+      if (A.route === '/resources') await V.resources();
+    } catch (e) { A.toast(e.message, 'err'); }
   };
 
   // ============================================================ 积分
   V.pointsTab = 'log';
-  V.points = async function () {
-    if (A.isAdmin()) {
-      A.setCrumb([{ t: '管理后台', href: '#/admin' }, { t: '学生积分排行' }]);
-      const rank = await A.get('/api/points/rank');
-      view().innerHTML = `<div class="page-head"><h1>学生积分排行</h1>
-        <a class="btn btn-sm right" href="#/admin?tab=users">返回用户管理</a></div>${V.rankTable(rank)}`;
-      return;
+  async function renderAdminPoints() {
+    const query = A.query;
+    const showRedemptions = query.tab === 'redemptions';
+    const data = await A.get(showRedemptions ? '/api/redemptions?all=1' : '/api/points/rank');
+    if (A.route !== '/points' || A.query !== query) return;
+
+    A.setCrumb([{ t: '学生积分与兑换' }]);
+    const page = view();
+    page.innerHTML = `
+      <div class="page-head"><h1>学生积分与兑换</h1></div>
+      <div class="tabs" aria-label="学生积分与兑换栏目">
+        <a class="tab${showRedemptions ? '' : ' on'}" href="#/points" ${showRedemptions ? '' : 'aria-current="page"'}>积分排行</a>
+        <a class="tab${showRedemptions ? ' on' : ''}" href="#/points?tab=redemptions" ${showRedemptions ? 'aria-current="page"' : ''}>学生兑换</a>
+      </div>
+      ${showRedemptions ? renderAdminRedemptions(data) : V.rankTable(data)}`;
+    if (showRedemptions) {
+      page.querySelectorAll('[data-redemption-detail]').forEach((button) => {
+        const id = Number(button.dataset.redemptionDetail);
+        button.addEventListener('click', () => showRedemptionDetail(data.find((record) => record.id === id)));
+      });
     }
+  }
+
+  V.points = async function () {
+    if (A.isAdmin()) return renderAdminPoints();
     A.setCrumb([{ t: '积分与排行' }]);
     const [log, rank] = await Promise.all([
       A.get('/api/points/log?page=1&page_size=30'),
@@ -345,8 +370,7 @@
       <div class="tabs">
         <button class="tab ${tab === 'set' ? 'on' : ''}" onclick="V.profile()">账号设置</button>
         <button class="tab ${tab === 'subs' ? 'on' : ''}" onclick="V.profile('subs')">我的提交</button>
-        ${isAdmin ? `<a class="tab" href="#/mall">商城商品</a><a class="tab" href="#/redemptions">学生兑换</a>`
-          : `<button class="tab ${tab === 'red' ? 'on' : ''}" onclick="V.profile('red')">我的兑换</button>`}
+        ${isAdmin ? '' : `<button class="tab ${tab === 'red' ? 'on' : ''}" onclick="V.profile('red')">我的兑换</button>`}
       </div>
       <div id="pfBody"></div>`;
 
@@ -467,9 +491,7 @@
   // ============================================================
   V.adminTab = 'overview';
   const ATABS = [
-    ['overview', '概览', 'chart'], ['problems', '题目', 'list'], ['users', '用户', 'user'],
-    ['classes', '班级', 'layers'], ['contests', '竞赛', 'trophy'], ['assignments', '作业', 'clip'],
-    ['resources', '资料', 'book'],
+    ['overview', '概览', 'chart'], ['users', '用户', 'user'], ['classes', '班级', 'layers'],
     ['plagiarism', '代码查重', 'scan'], ['settings', '设置', 'shield'],
   ];
 
@@ -479,12 +501,13 @@
       view().innerHTML = `<div class="card"><div class="card-body">${emptyBox('需要管理员权限', '', '🔒')}</div></div>`;
       return;
     }
-    if (A.query.tab === 'mall') return A.go('#/mall', true);
-    if (A.query.tab === 'redemptions') return A.go('#/redemptions', true);
-    if (A.query.tab) V.adminTab = A.query.tab;
+    const tab = A.query.tab;
+    if (['problems', 'contests', 'assignments', 'resources', 'mall'].includes(tab)) return A.go(`#/${tab}`, true);
+    if (tab === 'redemptions') return A.go('#/points?tab=redemptions', true);
+    if (ATABS.some(([key]) => key === tab)) V.adminTab = tab;
     A.setCrumb([{ t: '管理后台' }]);
     view().innerHTML = `
-      <div class="page-head"><div><h1>管理后台</h1><p>维护题库、竞赛、作业和资料</p></div>
+      <div class="page-head"><h1>管理后台</h1>
         <div class="right small muted">当前管理员：${A.esc(A.user.display_name)}</div></div>
       <div class="tabs pill">
         ${ATABS.map(([k, t]) => `<button class="tab ${V.adminTab === k ? 'on' : ''}"
@@ -492,9 +515,7 @@
       </div>
       <div id="adBody"><div style="padding:40px;text-align:center;color:var(--muted)">加载中…</div></div>`;
     const fns = {
-      overview: V.adOverview, problems: V.adProblems, users: V.adUsers,
-      classes: V.adClasses, contests: V.adContests, assignments: V.adAssignments,
-      resources: V.adResources,
+      overview: V.adOverview, users: V.adUsers, classes: V.adClasses,
       plagiarism: V.adPlagiarism, settings: V.adSettings,
     };
     await (fns[V.adminTab] || V.adOverview)();
@@ -513,7 +534,7 @@
           <div class="stat"><div class="ico">${A.icon('user', 19)}</div><div><b>${s.users}</b><span>注册用户${s.pending_users ? ' · ' + s.pending_users + ' 待审核' : ''}</span></div></div>
           <div class="stat"><div class="ico">${A.icon('list', 19)}</div><div><b>${s.problems}</b><span>题目</span></div></div>
           <div class="stat"><div class="ico">${A.icon('code', 19)}</div><div><b>${s.submissions}</b><span>提交（近 24h ${s.today_submissions}）</span></div></div>
-          <div class="stat"><div class="ico">${A.icon('gift', 19)}</div><div><b>${s.pending_redemptions}</b><span>待处理兑换</span></div></div>
+          <a class="stat" href="#/points?tab=redemptions"><div class="ico">${A.icon('gift', 19)}</div><div><b>${s.pending_redemptions}</b><span>待处理兑换</span></div></a>
         </div>
         <div class="card"><div class="card-head"><h3>评测状态分布</h3></div>
           <div class="card-body admin-overview-chart">
@@ -547,39 +568,10 @@
   };
 
   // ---------- 题目管理
-  V.adProblems = async function () {
-    const box = document.getElementById('adBody');
-    const d = await A.get('/api/problems?page_size=500');
-    if (!box?.isConnected) return;
-    box.innerHTML = `
-      <div class="flex" style="margin-bottom:14px;flex-wrap:wrap">
-        <span class="small muted">共 ${d.total} 道题（含隐藏与比赛题）</span>
-        <div class="right flex" style="gap:8px;flex-wrap:wrap">
-          <button class="btn btn-sm" onclick="V.manageProblemTags()">管理标签</button>
-          <button class="btn btn-sm" onclick="V.importProblems()">导入题目</button>
-          <button class="btn btn-primary btn-sm" onclick="V.adminNewProblem()">+ 新建题目</button>
-        </div>
-      </div>
-      <div class="card"><div class="table-wrap"><table class="tbl">
-        <thead><tr><th style="width:60px">ID</th><th>标题</th><th style="width:120px">难度</th>
-          <th style="width:130px">状态</th><th class="num" style="width:100px">提交</th>
-          <th class="num" style="width:80px">通过</th><th style="width:150px"></th></tr></thead>
-        <tbody>${d.items.map((p) => `<tr>
-          <td class="mono small muted">${p.id}</td>
-          <td class="cell-title">${A.esc(p.title)}
-            ${p.has_code_template ? '<span class="badge info">代码填空</span>' : ''}
-            <div class="tag-list">${p.tags.map((t) => `<span class="tag">${A.esc(t)}</span>`).join('')}</div></td>
-          <td>${A.diffBadge(p.difficulty)}</td>
-          <td>${p.visible ? '<span class="badge ok">公开</span>' : '<span class="badge">隐藏</span>'}
-            ${p.contest_only ? '<span class="badge info">仅比赛</span>' : ''}</td>
-          <td class="num small">${p.submit_count}</td>
-          <td class="num small">${p.ac_count}</td>
-          <td class="num">
-            <button class="btn btn-sm" onclick="V.adminEditProblem(${p.id})">编辑</button>
-            <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adminDelProblem(${p.id})">删除</button>
-          </td></tr>`).join('')}</tbody>
-      </table></div></div>`;
-  };
+  async function refreshProblemLibrary() {
+    await A.refreshMeta();
+    if (A.route === '/problems') await V.problems();
+  }
 
   V.manageProblemTags = async function (selected = '') {
     const url = '/api/admin/problem-tags';
@@ -625,9 +617,8 @@
         remove.hidden = !tag;
       }
       async function refresh(message) {
-        await A.refreshMeta();
         A.toast(message);
-        if (A.route === '/admin' && V.adminTab === 'problems') await V.adProblems();
+        await refreshProblemLibrary();
       }
       id.addEventListener('change', selectTag);
       selectTag();
@@ -654,7 +645,7 @@
         try {
           await A.del(`${url}/${tag.id}`);
           await refresh('标签已删除');
-          if (A.route === '/admin' && V.adminTab === 'problems' && !document.querySelector('#modalRoot .modal')) {
+          if (A.route === '/problems' && !document.querySelector('#modalRoot .modal')) {
             await V.manageProblemTags();
           }
         } catch (e) { A.toast(e.message, 'err'); }
@@ -664,8 +655,11 @@
 
   V.adminDelProblem = async function (id) {
     if (!(await A.confirm('删除题目会同时删除测试数据，确定吗？', { danger: true, okText: '删除' }))) return;
-    await A.del('/api/admin/problems/' + id);
-    A.toast('已删除'); V.admin();
+    try {
+      await A.del('/api/admin/problems/' + id);
+      A.toast('题目已删除');
+      await refreshProblemLibrary();
+    } catch (e) { A.toast(e.message, 'err'); }
   };
 
   // ---------- 题目表单
@@ -906,6 +900,7 @@
 
   V.saveProblem = async function () {
     const f = V.pf;
+    const route = A.route;
     if (checkingProblemForms.has(f)) return A.toast('正在验题，请稍候');
     f.title = (document.getElementById('fTitle') || {}).value || f.title;
     if (!f.title.trim()) return A.toast('请填写题目标题', 'err');
@@ -927,7 +922,7 @@
       if (button.isConnected) A.closeModal();
       A.toast('题目已保存');
       await A.refreshMeta();
-      if (A.route.startsWith('/admin')) V.admin(); else A.rerender();
+      if (A.route === route) await A.rerender();
     } catch (e) { A.toast(e.message, 'err'); }
     finally {
       checkingProblemForms.delete(f);
@@ -985,7 +980,7 @@
               aria-label="搜索用户" value="${A.esc(kw)}"
               onkeydown="if(event.key==='Enter')V.adSearchUser(this.value)">
             <a class="btn btn-sm" href="/api/admin/export/grades?scope=overall">导出总成绩</a>
-            <a class="btn btn-sm" href="#/points">学生积分排行</a>
+            <a class="btn btn-sm" href="#/points">学生积分与兑换</a>
             <button class="btn btn-sm" onclick="V.importUsers()">批量导入学生</button>
           </div></div>
 
@@ -1645,8 +1640,7 @@
       }
       if (report?.created) {
         try {
-          await A.refreshMeta();
-          if (A.route === '/admin' && V.adminTab === 'problems') await V.adProblems();
+          await refreshProblemLibrary();
         } catch (e) { A.toast('题目已导入，列表刷新失败', 'err'); }
       }
     });
@@ -1774,38 +1768,13 @@
   }
 
   // ---------- 竞赛管理
-  V.adContests = async function () {
-    const list = await A.get('/api/contests');
-    const box = document.getElementById('adBody');
-    box.innerHTML = `
-      <div class="flex" style="margin-bottom:14px">
-        <span class="small muted">共 ${list.length} 场比赛</span>
-        <button class="btn btn-primary btn-sm right" onclick="V.adminNewContest()">+ 创建竞赛</button>
-      </div>
-      <div class="card"><div class="table-wrap"><table class="tbl">
-        <thead><tr><th>标题</th><th style="width:100px">状态</th><th style="width:100px">赛制</th>
-          <th style="width:190px">时间</th><th class="num" style="width:80px">题目</th>
-          <th class="num" style="width:80px">人数</th><th style="width:160px"></th></tr></thead>
-        <tbody>${list.map((c) => `<tr>
-          <td class="cell-title">${A.esc(c.title)}</td>
-          <td>${{ upcoming: '<span class="badge info">未开始</span>', running: '<span class="badge ok">进行中</span>',
-            ended: '<span class="badge">已结束</span>' }[c.status]}</td>
-          <td class="small">${c.kind === 'acm' ? 'ACM' : 'IOI'}</td>
-          <td class="small muted">${A.fmtDate(c.start_at)}<br>${A.fmtDate(c.end_at)}</td>
-          <td class="num small">${c.problem_count}</td>
-          <td class="num small">${c.participants}</td>
-          <td class="num">
-            <a class="btn btn-sm" href="/api/admin/export/grades?scope=contest&id=${c.id}">导出</a>
-            <button class="btn btn-sm" onclick="V.adminEditContest(${c.id})">编辑</button>
-            <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelContest(${c.id})">删除</button>
-          </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('还没有竞赛')}</td></tr>`}</tbody>
-      </table></div></div>`;
-  };
-
   V.adDelContest = async function (id) {
     if (!(await A.confirm('删除竞赛不会删除题目与提交记录，确定吗？', { danger: true, okText: '删除' }))) return;
-    await A.del('/api/admin/contests/' + id);
-    A.toast('已删除'); V.adContests();
+    try {
+      await A.del('/api/admin/contests/' + id);
+      A.toast('竞赛已删除');
+      if (A.route === '/contests') await V.contests();
+    } catch (e) { A.toast(e.message, 'err'); }
   };
 
   function toLocalInput(s, length = 16) {
@@ -2046,6 +2015,8 @@
 
   V.saveContest = async function () {
     const f = V.cf;
+    const route = A.route;
+    const modal = document.querySelector('#modalRoot .modal');
     if (!f.title.trim()) return A.toast('请填写竞赛标题', 'err');
     if (!f.start_at || !f.end_at) return A.toast('请填写开始时间和结束时间', 'err');
     if (f.end_at.padEnd(19, ':00') <= f.start_at.padEnd(19, ':00')) {
@@ -2054,47 +2025,20 @@
     try {
       if (f.id) await A.put('/api/admin/contests/' + f.id, f);
       else await A.post('/api/admin/contests', f);
-      A.closeModal(); A.toast('竞赛已保存');
-      if (A.route.startsWith('/admin')) V.admin(); else V.contests();
+      if (modal?.isConnected) A.closeModal();
+      A.toast('竞赛已保存');
+      if (A.route === route) await A.rerender();
     } catch (e) { A.toast(e.message, 'err'); }
   };
 
   // ---------- 作业管理
-  V.adAssignments = async function () {
-    const list = await A.get('/api/assignments');
-    const box = document.getElementById('adBody');
-    box.innerHTML = `
-      <div class="flex" style="margin-bottom:14px">
-        <span class="small muted">共 ${list.length} 份作业</span>
-        <button class="btn btn-primary btn-sm right" onclick="V.adminNewAssignment()">+ 布置作业</button>
-      </div>
-      <div class="card"><div class="table-wrap"><table class="tbl">
-        <thead><tr><th>标题</th><th style="width:90px">状态</th><th style="width:160px">下发对象</th>
-          <th style="width:170px">截止时间</th>
-          <th class="num" style="width:60px">题目</th><th class="num" style="width:70px">奖励</th>
-          <th style="width:230px"></th></tr></thead>
-        <tbody>${list.map((a) => `<tr>
-          <td class="cell-title">${A.esc(a.title)}</td>
-          <td>${{ upcoming: '<span class="badge info">未开始</span>', running: '<span class="badge ok">进行中</span>',
-            ended: '<span class="badge err">已截止</span>' }[a.status]}</td>
-          <td class="small">${(a.class_names && a.class_names.length)
-            ? `<span class="badge info assignment-audience">${A.esc(a.audience)}</span>`
-            : '<span class="badge">全体学生</span>'}</td>
-          <td class="small muted">${A.fmtDate(a.end_at)}</td>
-          <td class="num small">${a.problem_count}</td>
-          <td class="num small">+${a.reward}</td>
-          <td class="num">
-            <a class="btn btn-sm" href="/api/admin/export/grades?scope=assignment&id=${a.id}">导出成绩</a>
-            <button class="btn btn-sm" onclick="V.adminEditAssignment(${a.id})">编辑</button>
-            <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelAssignment(${a.id})">删除</button>
-          </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('还没有作业')}</td></tr>`}</tbody>
-      </table></div></div>`;
-  };
-
   V.adDelAssignment = async function (id) {
     if (!(await A.confirm('确定删除这份作业吗？', { danger: true, okText: '删除' }))) return;
-    await A.del('/api/admin/assignments/' + id);
-    A.toast('已删除'); V.adAssignments();
+    try {
+      await A.del('/api/admin/assignments/' + id);
+      A.toast('作业已删除');
+      if (A.route === '/assignments') await V.assignments();
+    } catch (e) { A.toast(e.message, 'err'); }
   };
 
   V.adminNewAssignment = function () {
@@ -2151,6 +2095,8 @@
 
   V.saveAssignment = async function () {
     const f = V.af;
+    const route = A.route;
+    const modal = document.querySelector('#modalRoot .modal');
     if (!f.title.trim()) return A.toast('请填写作业标题', 'err');
     if (!f.problem_ids.length) return A.toast('请至少选择一道题', 'err');
     const reward = document.getElementById('aReward');
@@ -2159,44 +2105,17 @@
     try {
       if (f.id) await A.put('/api/admin/assignments/' + f.id, f);
       else await A.post('/api/admin/assignments', f);
-      A.closeModal(); A.toast('作业已保存');
-      if (A.route.startsWith('/admin')) V.admin(); else V.assignments();
+      if (modal?.isConnected) A.closeModal();
+      A.toast('作业已保存');
+      if (A.route === route) await A.rerender();
     } catch (e) { A.toast(e.message, 'err'); }
-  };
-
-  // ---------- 资料管理
-  V.adResources = async function () {
-    const d = await A.get('/api/resources');
-    const box = document.getElementById('adBody');
-    box.innerHTML = `
-      <div class="flex" style="margin-bottom:14px">
-        <span class="small muted">共 ${d.items.length} 份资料</span>
-        <button class="btn btn-primary btn-sm right" onclick="V.uploadResource()">+ 上传资料 / 收藏链接</button>
-      </div>
-      <div class="card"><div class="table-wrap"><table class="tbl">
-        <thead><tr><th style="width:50px"></th><th>标题</th><th style="width:110px">分类</th>
-          <th style="width:80px">类型</th><th class="num" style="width:90px">大小</th>
-          <th class="num" style="width:80px">获取</th><th style="width:150px"></th></tr></thead>
-        <tbody>${d.items.map((r) => `<tr>
-          <td style="font-size:20px">${r.kind === 'link' ? '🔗' : extIcon(r.orig_name || r.title)}</td>
-          <td><div class="cell-title">${A.esc(r.title)}</div>
-            <div class="cell-sub">${A.esc(r.description || '')}</div></td>
-          <td class="small">${A.esc(r.category)}</td>
-          <td class="small">${r.kind === 'link' ? '外链' : '文件'}</td>
-          <td class="num small">${r.kind === 'link' ? '—' : fmtSize(r.size)}</td>
-          <td class="num small">${r.downloads}</td>
-          <td class="num">
-            <a class="btn btn-sm" href="/api/resources/${r.id}/download" ${r.kind === 'link' ? 'target="_blank"' : ''}>预览</a>
-            <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.delResource(${r.id})">删除</button>
-          </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('还没有资料')}</td></tr>`}</tbody>
-      </table></div></div>`;
   };
 
   // ---------- 商城管理
   V.adMall = async function () {
     const items = await A.get('/api/admin/mall');
     if (A.route !== '/mall') return;
-    A.setCrumb([{ t: '个人中心', href: '#/profile' }, { t: '商城商品' }]);
+    A.setCrumb([{ t: '商城商品' }]);
     view().innerHTML = `
       <div class="page-head">
         <div><h1>商城商品</h1><p>共 ${items.length} 件商品</p></div>
@@ -2285,37 +2204,53 @@
   };
 
   // ---------- 兑换处理
-  V.adRedemptions = async function () {
-    if (!A.isAdmin()) return A.go('#/profile', true);
-    const list = await A.get('/api/redemptions?all=1');
-    if (A.route !== '/redemptions') return;
+  function renderAdminRedemptions(list) {
+    if (!list.length) return `<div class="card"><div class="card-body">${emptyBox('暂无兑换申请')}</div></div>`;
     const pendingCount = list.filter((r) => r.status === 'pending').length;
-    A.setCrumb([{ t: '个人中心', href: '#/profile' }, { t: '学生兑换' }]);
-    view().innerHTML = `
-      <div class="page-head">
-        <div><h1>学生兑换</h1><p>共 ${list.length} 条兑换记录 · 待处理 ${pendingCount} 条</p></div>
+    return `<div class="card">
+      <div class="card-head" style="flex-wrap:wrap">
+        <h3>兑换申请</h3><span class="right small muted">显示 ${list.length} 条 · 待处理 ${pendingCount} 条</span>
       </div>
-      ${list.length ? `<div class="card"><div class="table-wrap"><table class="tbl">
+      <div class="table-wrap"><table class="tbl">
         <thead><tr><th>学生</th><th>商品</th><th class="num" style="width:70px">数量</th>
           <th class="num" style="width:80px">积分</th><th style="width:110px">状态</th>
           <th style="width:140px">申请时间</th><th style="width:240px"></th></tr></thead>
         <tbody>${list.map((r) => `<tr>
           <td><div class="cell-title">${A.esc(r.display_name)}</div>
-            <div class="cell-sub">@${A.esc(r.username)}</div></td>
-          <td>${A.esc(r.item_name)}${r.note ? `<div class="cell-sub">备注：${A.esc(r.note)}</div>` : ''}</td>
+            <div class="cell-sub">${A.esc(r.username)}</div></td>
+          <td>${A.esc(r.item_name)}</td>
           <td class="num">${r.count}</td>
           <td class="num">${r.cost}</td>
           <td>${V.redStatus(r.status)}</td>
           <td class="small muted">${A.fmtDate(r.created_at)}</td>
           <td class="num">
+            <button type="button" class="btn btn-sm" data-redemption-detail="${r.id}">查看</button>
             ${r.status === 'pending' ? `
               <button class="btn btn-sm btn-primary" onclick="V.adHandleRed(${r.id},'approved')">受理</button>
               <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adHandleRed(${r.id},'rejected')">驳回退分</button>`
               : r.status === 'approved' ? `<button class="btn btn-sm" onclick="V.adHandleRed(${r.id},'delivered')">标记已领取</button>`
-              : `<span class="small muted">${A.esc(r.admin_note || '已处理')}</span>`}
-          </td></tr>`).join('')}</tbody></table></div></div>`
-        : `<div class="card"><div class="card-body">${emptyBox('暂无兑换申请')}</div></div>`}`;
-  };
+              : ''}
+          </td></tr>`).join('')}</tbody></table></div></div>`;
+  }
+
+  function showRedemptionDetail(record) {
+    A.modal({
+      title: `兑换详情 #${record.id}`,
+      body: `<div class="redemption-detail">
+        <div class="kv"><span>学生</span><b>${A.esc(record.display_name)}</b></div>
+        <div class="kv"><span>登录标识</span><b>${A.esc(record.username)}</b></div>
+        <div class="kv"><span>商品</span><b>${A.esc(record.item_name)}</b></div>
+        <div class="kv"><span>数量</span><b>${record.count}</b></div>
+        <div class="kv"><span>兑换积分</span><b>${record.cost}</b></div>
+        <div class="kv"><span>状态</span>${V.redStatus(record.status)}</div>
+        <div class="kv"><span>申请时间</span><b>${A.fmtDate(record.created_at)}</b></div>
+        <div class="kv"><span>处理时间</span><b>${A.fmtDate(record.handled_at)}</b></div>
+        <div class="kv"><span>申请备注</span><b>${A.esc(record.note || '—')}</b></div>
+        <div class="kv"><span>处理备注</span><b>${A.esc(record.admin_note || '—')}</b></div>
+      </div>`,
+      onMount: (modal) => modal.querySelector('.modal-head button').focus(),
+    });
+  }
 
   V.adHandleRed = async function (id, action) {
     let note = '';
@@ -2326,7 +2261,8 @@
     }
     try {
       await A.post(`/api/redemptions/${id}/handle`, { action, note });
-      A.toast('已处理'); V.adRedemptions();
+      A.toast('已处理');
+      if (A.route === '/points' && A.query.tab === 'redemptions') await renderAdminPoints();
     } catch (e) { A.toast(e.message, 'err'); }
   };
 

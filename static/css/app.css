@@ -379,6 +379,8 @@ p { margin: 0 0 10px; }
 .page-head h1 { font-size: 21px; letter-spacing: -.02em; }
 .page-head p { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
 .page-head .right { margin-left: auto; display: flex; gap: 9px; align-items: center; }
+.module-management-controls { flex-wrap: wrap; }
+.module-card-actions { margin-top: 12px; flex-wrap: wrap; }
 
 .section-title { font-size: 13px; font-weight: 650; color: var(--text-2); margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
 .section-title::after { content: ""; flex: 1; height: 1px; background: var(--border); }
@@ -445,6 +447,8 @@ p { margin: 0 0 10px; }
 }
 .admin-overview-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .admin-overview-stats .stat { min-width: 0; overflow-wrap: anywhere; }
+.admin-overview-stats a.stat { color: var(--text); }
+.admin-overview-stats a.stat:hover { border-color: var(--primary-line); }
 .admin-overview-chart { display: grid; gap: 5px; padding: 10px 16px; }
 .admin-overview-status {
   display: grid; grid-template-columns: 7.5em minmax(0, 1fr) minmax(3em, auto);
@@ -797,6 +801,8 @@ pre.code .ln { color: var(--muted); user-select: none; display: inline-block; wi
 .kv:last-child { border-bottom: 0; }
 .kv span { color: var(--muted); }
 .kv b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.redemption-detail .kv > span:first-child { flex-shrink: 0; }
+.redemption-detail .kv b { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; text-align: right; }
 .divider { height: 1px; background: var(--border); margin: 14px 0; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }

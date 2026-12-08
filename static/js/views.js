@@ -94,6 +94,7 @@
   V.problems = async function () {
     A.setCrumb([{ t: '题库' }]);
     const st = V.pState;
+    const isAdmin = A.isAdmin();
     if (st.tag && !A.meta.tags.includes(st.tag)) {
       st.tag = '';
       st.page = 1;
@@ -101,9 +102,12 @@
     view().innerHTML = `
       <div class="page-head">
         <div><h1>题库</h1><p>共收录 ${(A.meta && A.meta.stats.problems) || 0} 道公开题目，支持按难度和标签筛选</p></div>
-        <div class="right">
+        <div class="right module-management-controls">
           <button class="btn" onclick="V.randomProblem()">🎲 随机一题</button>
-          ${A.isAdmin() ? '<button class="btn btn-primary" onclick="V.adminNewProblem()">+ 新建题目</button>' : ''}
+          ${isAdmin ? `
+            <button type="button" class="btn" onclick="V.manageProblemTags()">管理标签</button>
+            <button type="button" class="btn" onclick="V.importProblems()">导入题目</button>
+            <button type="button" class="btn btn-primary" onclick="V.adminNewProblem()">+ 新建题目</button>` : ''}
         </div>
       </div>
 
@@ -203,6 +207,7 @@
       box.innerHTML = emptyBox('没有匹配的题目', '换个关键词或难度试试', '🔍');
       return;
     }
+    const isAdmin = A.isAdmin();
     box.innerHTML = `
       <div class="table-wrap">
         <table class="tbl">
@@ -214,6 +219,7 @@
             <th style="width:230px">标签</th>
             <th class="num" style="width:110px">通过 / 提交</th>
             <th class="num" style="width:80px">通过率</th>
+            ${isAdmin ? '<th class="num">操作</th>' : ''}
           </tr></thead>
           <tbody>
             ${d.items.map((p) => {
@@ -231,6 +237,12 @@
                 <td><div class="tag-list">${p.tags.map((t) => `<span class="tag">${A.esc(t)}</span>`).join('')}</div></td>
                 <td class="num small"><b>${p.ac_count}</b><span class="muted"> / ${p.submit_count}</span></td>
                 <td class="num small muted">${rate}%</td>
+                ${isAdmin ? `<td class="num" onclick="event.stopPropagation()">
+                  <div class="flex module-management-controls">
+                    <button type="button" class="btn btn-sm" onclick="V.adminEditProblem(${p.id})">编辑</button>
+                    <button type="button" class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adminDelProblem(${p.id})">删除</button>
+                  </div>
+                </td>` : ''}
               </tr>`;
             }).join('')}
           </tbody>
@@ -743,12 +755,15 @@ ${text}</textarea></div>
 
   V.contests = async function () {
     A.setCrumb([{ t: '竞赛' }]);
+    const query = A.query;
     const list = await A.get('/api/contests');
+    if (A.route !== '/contests' || A.query !== query) return;
+    const isAdmin = A.isAdmin();
     const kinds = { acm: 'ACM 赛制', ioi: 'IOI 赛制' };
     view().innerHTML = `
       <div class="page-head">
-        <div><h1>竞赛</h1><p>限时比赛，赛后自动生成排名。${A.isAdmin() ? '' : '比赛中提交不计入题目首杀积分。'}</p></div>
-        <div class="right">${A.isAdmin() ? '<button class="btn btn-primary" onclick="V.adminNewContest()">+ 创建竞赛</button>' : ''}</div>
+        <div><h1>竞赛</h1><p>限时比赛，赛后自动生成排名。${isAdmin ? '' : '比赛中提交不计入题目首杀积分。'}</p></div>
+        <div class="right">${isAdmin ? '<button class="btn btn-primary" onclick="V.adminNewContest()">+ 创建竞赛</button>' : ''}</div>
       </div>
       ${list.length ? `<div class="grid grid-2">${list.map((c) => {
         const [txt, cls] = CSTAT[c.status] || ['', ''];
@@ -757,6 +772,7 @@ ${text}</textarea></div>
             <div class="flex" style="margin-bottom:8px">
               <span class="badge ${cls}">${txt}</span>
               <span class="badge">${kinds[c.kind] || ''}</span>
+              ${isAdmin && !c.visible ? '<span class="badge warn">隐藏</span>' : ''}
               ${c.need_password ? '<span class="badge warn">🔑 需密码</span>' : ''}
               <span class="right small muted">${c.problem_count} 题 · ${c.participants} 人</span>
             </div>
@@ -768,6 +784,11 @@ ${text}</textarea></div>
               <span>${A.fmtDate(c.start_at)} → ${A.fmtDate(c.end_at)}</span>
               ${c.status === 'running' ? `<span class="right countdown" style="color:var(--amber)" data-cd="${c.end_at}">${A.hms(c.end_at)}</span>` : ''}
             </div>
+            ${isAdmin ? `<div class="flex module-card-actions" onclick="event.stopPropagation()">
+              <button type="button" class="btn btn-sm" onclick="V.adminEditContest(${c.id})">编辑</button>
+              <a class="btn btn-sm" href="/api/admin/export/grades?scope=contest&amp;id=${c.id}">导出排名</a>
+              <button type="button" class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelContest(${c.id})">删除</button>
+            </div>` : ''}
           </div>
         </div>`;
       }).join('')}</div>` : `<div class="card"><div class="card-body">${emptyBox('暂无竞赛', '等管理员发布比赛吧', '🏁')}</div></div>`}`;
@@ -930,11 +951,14 @@ ${text}</textarea></div>
 
   V.assignments = async function () {
     A.setCrumb([{ t: '作业' }]);
+    const query = A.query;
     const list = await A.get('/api/assignments');
+    if (A.route !== '/assignments' || A.query !== query) return;
+    const isAdmin = A.isAdmin();
     view().innerHTML = `
       <div class="page-head">
-        <div><h1>作业</h1><p>${A.isAdmin() ? '查看作业及完成情况' : '老师布置的练习，截止前完成全部题目可获得额外积分'}</p></div>
-        <div class="right">${A.isAdmin() ? '<button class="btn btn-primary" onclick="V.adminNewAssignment()">+ 布置作业</button>' : ''}</div>
+        <div><h1>作业</h1><p>${isAdmin ? '查看作业及完成情况' : '老师布置的练习，截止前完成全部题目可获得额外积分'}</p></div>
+        <div class="right">${isAdmin ? '<button class="btn btn-primary" onclick="V.adminNewAssignment()">+ 布置作业</button>' : ''}</div>
       </div>
       ${list.length ? `<div class="grid grid-2">${list.map((a) => {
         const [txt, cls] = ASTAT[a.status] || ['', ''];
@@ -943,14 +967,20 @@ ${text}</textarea></div>
             <div class="flex assignment-card-meta">
               ${assignmentCompletion(a)}
               <span class="badge ${cls}" data-assignment-status>${txt}</span>
-              ${A.isAdmin() ? '' : `<span class="badge" style="background:var(--amber-soft);color:var(--amber)">+${a.reward} 积分</span>`}
-              ${(a.class_names && a.class_names.length)
-                ? `<span class="badge info assignment-audience" title="${A.esc(a.audience)}">${A.esc(a.class_names[0])}${a.class_names.length > 1 ? ' 等 ' + a.class_names.length + ' 个班' : ''}</span>`
+              ${isAdmin && !a.visible ? '<span class="badge warn">隐藏</span>' : ''}
+              <span class="badge" style="background:var(--amber-soft);color:var(--amber)">${isAdmin ? '学生奖励 ' : ''}+${a.reward} 积分</span>
+              ${a.class_ids?.length || a.class_names?.length
+                ? `<span class="badge info assignment-audience" title="${A.esc(a.audience)}">${A.esc(a.class_names?.[0] || a.audience)}${a.class_names?.length > 1 ? ' 等 ' + a.class_names.length + ' 个班' : ''}</span>`
                 : '<span class="badge">全体</span>'}
             </div>
             <h3 style="font-size:16px;margin-bottom:6px">${A.esc(a.title)}</h3>
             <p class="small muted" style="margin:0 0 12px">截止 ${A.fmtDate(a.end_at)}</p>
             ${assignmentTimer(a)}
+            ${isAdmin ? `<div class="flex module-card-actions" onclick="event.stopPropagation()">
+              <button type="button" class="btn btn-sm" onclick="V.adminEditAssignment(${a.id})">编辑</button>
+              <a class="btn btn-sm" href="/api/admin/export/grades?scope=assignment&amp;id=${a.id}">导出成绩</a>
+              <button type="button" class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelAssignment(${a.id})">删除</button>
+            </div>` : ''}
           </div>
         </div>`;
       }).join('')}</div>` : `<div class="card"><div class="card-body">${emptyBox('暂无作业', '老师还没布置作业', '📚')}</div></div>`}`;

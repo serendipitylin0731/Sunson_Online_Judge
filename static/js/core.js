@@ -407,7 +407,7 @@
       { h: '#/assignments', t: '作业', i: 'clip', key: 'assignments' },
       { h: '#/resources', t: '资料', i: 'book', key: 'resources' },
       { sep: '我的' },
-      { h: '#/points', t: '积分与排行', i: 'coin', key: 'points' },
+      { h: '#/points', t: admin ? '学生积分与兑换' : '积分与排行', i: 'coin', key: 'points' },
       { h: '#/mall', t: '积分商城', i: 'gift', key: 'mall' },
       { h: '#/profile', t: '个人中心', i: 'user', key: 'profile' },
     ];
@@ -415,7 +415,7 @@
 
     const seg = (location.hash || '#/').replace(/^#\/?/, '').split('?')[0].split('/')[0] || 'home';
     const ALIAS = { problem: 'problems', submission: 'submissions', contest: 'contests', assignment: 'assignments' };
-    const cur = admin && seg === 'redemptions' ? 'profile' : ALIAS[seg] || seg;
+    const cur = admin && seg === 'redemptions' ? 'points' : ALIAS[seg] || seg;
     nav.innerHTML = items.map((it) => {
       if (it.sep) return `<div class="nav-group">${it.sep}</div>`;
       const active = it.key === cur || (it.key === 'home' && seg === 'home');
@@ -486,7 +486,7 @@
     [/^\/resources$/, () => V.resources()],
     [/^\/points$/, () => V.points()],
     [/^\/mall$/, () => V.mall()],
-    [/^\/redemptions$/, () => V.adRedemptions()],
+    [/^\/redemptions$/, () => App.go(App.isAdmin() ? '#/points?tab=redemptions' : '#/profile', true)],
     [/^\/profile$/, () => V.profile()],
     [/^\/help$/, () => V.help()],
     [/^\/admin$/, () => V.admin()],
