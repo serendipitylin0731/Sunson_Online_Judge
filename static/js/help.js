@@ -172,25 +172,41 @@
     const groups = [{ title: '学习使用', topics: isAdmin ? studentTopics.filter((topic) => topic.id !== 'points') : studentTopics }];
     if (isAdmin) groups.push({ title: '教师使用', topics: adminTopics });
     const active = groups.flatMap((group) => group.topics).find((topic) => topic.id === A.query.topic) || studentTopics[0];
-    A.setCrumb([{ t: '使用说明' }]);
-    document.getElementById('view').innerHTML = `
+    const view = document.getElementById('view');
+    if (!view.querySelector('.help-layout')) {
+      A.setCrumb([{ t: '使用说明' }]);
+      view.innerHTML = `
       <div class="page-head"><h1>使用说明</h1></div>
       <div class="help-layout">
         <nav class="card help-nav" aria-label="说明栏目">
           ${groups.map(({ title, topics }) => `<div class="help-nav-group">
             <h2>${title}</h2>
             <div class="help-topics">${topics.map((topic) => `<a href="#/help?topic=${topic.id}" class="help-topic"
-              ${topic === active ? 'aria-current="page"' : ''}>${A.icon(topic.icon, 16)}<span>${topic.label}</span></a>`).join('')}</div>
+              data-topic="${topic.id}">${A.icon(topic.icon, 16)}<span>${topic.label}</span></a>`).join('')}</div>
           </div>`).join('')}
         </nav>
         <article class="card help-article" aria-labelledby="help-title">
           <header class="card-head">
-            <h2 id="help-title" tabindex="-1">${A.esc(active.label)}</h2>
-            <a class="btn btn-sm right" href="${active.href}">${active.action}</a>
+            <h2 id="help-title" tabindex="-1"></h2>
+            <a class="btn btn-sm right"></a>
           </header>
-          <div class="card-body">${active.sections.map(renderSection).join('')}</div>
+          <div class="card-body"></div>
         </article>
       </div>`;
-    if (A.query.topic) document.getElementById('help-title').focus({ preventScroll: true });
+    }
+    const article = view.querySelector('.help-article');
+    if (article.dataset.topic === active.id) return;
+    view.querySelectorAll('.help-topic').forEach((link) => {
+      if (link.dataset.topic === active.id) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+    const heading = article.querySelector('#help-title');
+    const action = article.querySelector('.card-head a');
+    heading.textContent = active.label;
+    action.href = active.href;
+    action.textContent = active.action;
+    article.querySelector('.card-body').innerHTML = active.sections.map(renderSection).join('');
+    article.dataset.topic = active.id;
+    if (A.query.topic) heading.focus({ preventScroll: true });
   };
 })();

@@ -523,10 +523,20 @@
   };
 
   let renderToken = 0;
+  const pageMain = document.querySelector('.main');
+
+  App.preserveTabScroll = function () {
+    const offset = window.scrollY;
+    pageMain.style.minHeight = offset > 0 ? `${document.documentElement.clientHeight + offset}px` : '';
+  };
+  window.addEventListener('scroll', () => {
+    if (window.scrollY === 0) pageMain.style.minHeight = '';
+  }, { passive: true });
 
   async function renderRoute() {
     const { path, query } = parseHash();
     const isProblem = PROBLEM_PATH.test(path);
+    const sameTabbedPage = path === App.route && ['/mall', '/admin', '/help'].includes(path);
     if (path !== App.route) {
       document.body.classList.toggle('sidebar-collapsed', isProblem || savedSidebarCollapsed);
     }
@@ -538,7 +548,11 @@
     document.body.classList.toggle('auth-mode', path === '/login' || path === '/register');
     document.body.classList.toggle('problem-mode', isProblem && Boolean(App.user));
     App.toggleNav(false);
-    window.scrollTo({ top: 0 });
+    if (sameTabbedPage) App.preserveTabScroll();
+    else {
+      pageMain.style.minHeight = '';
+      window.scrollTo({ top: 0 });
+    }
     if (path !== '/' && path !== '/login' && path !== '/register' && !App.user) {
       view.replaceChildren();
       App.requireLogin();
@@ -550,7 +564,9 @@
       if (m) {
         matched = true;
         try {
-          view.innerHTML = '<div style="padding:70px 0;text-align:center;color:var(--muted)">加载中…</div>';
+          if (!sameTabbedPage) {
+            view.innerHTML = '<div style="padding:70px 0;text-align:center;color:var(--muted)">加载中…</div>';
+          }
           await fn(m);
         } catch (e) {
           if (token !== renderToken) return;

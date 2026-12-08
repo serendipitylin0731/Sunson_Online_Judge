@@ -159,45 +159,64 @@
   };
 
   // ============================================================ 商城与积分
-  function mallHeader(tab, subtitle = '', actions = '') {
+  function mallHeader() {
     const tabs = [
       { id: '', label: '商城商品' },
       { id: 'rank', label: '积分排行' },
       A.isAdmin() ? { id: 'redemptions', label: '学生兑换' } : { id: 'log', label: '积分明细' },
     ];
-    const crumbs = [{ t: '积分商城' }];
-    if (tab) {
-      crumbs[0].href = '#/mall';
-      crumbs.push({ t: tabs.find((entry) => entry.id === tab).label });
-    }
-    A.setCrumb(crumbs);
     return `
-      <div class="page-head">
-        <div><h1>积分商城</h1>${subtitle ? `<p>${subtitle}</p>` : ''}</div>
-        ${actions}
-      </div>
-      <nav class="tabs" aria-label="积分商城栏目">
-        ${tabs.map(({ id, label }) => `<a class="tab${id === tab ? ' on' : ''}"
-          href="#/mall${id ? '?tab=' + id : ''}" ${id === tab ? 'aria-current="page"' : ''}>${label}</a>`).join('')}
+      <div class="page-head"><h1>积分商城</h1></div>
+      <nav class="tabs" id="mallTabs" aria-label="积分商城栏目">
+        ${tabs.map(({ id, label }) => `<a class="tab" data-mall-tab="${id}"
+          href="#/mall${id ? '?tab=' + id : ''}">${label}</a>`).join('')}
       </nav>`;
   }
 
-  async function renderMallRank() {
-    const query = A.query;
+  V.mall = async function () {
+    const renderers = A.isAdmin()
+      ? { '': renderAdminMallItems, rank: renderMallRank, redemptions: renderMallRedemptions }
+      : { '': renderMallItems, rank: renderMallRank, log: renderMallPointLog };
+    const tab = Object.hasOwn(renderers, A.query.tab) ? A.query.tab : '';
+    const page = view();
+    if (!page.querySelector('#mallBody')) {
+      page.innerHTML = `${mallHeader()}<div id="mallBody"></div>`;
+    }
+    const tabs = page.querySelector('#mallTabs');
+    const selected = tabs.querySelector(`[data-mall-tab="${tab}"]`);
+    for (const link of tabs.children) {
+      const active = link === selected;
+      link.classList.toggle('on', active);
+      if (active) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    A.setCrumb(tab
+      ? [{ t: '积分商城', href: '#/mall' }, { t: selected.textContent }]
+      : [{ t: '积分商城' }]);
+    const panel = document.createElement('div');
+    panel.innerHTML = '<div class="muted" style="padding:40px 0;text-align:center">加载中…</div>';
+    const body = page.querySelector('#mallBody');
+    body.replaceChildren(panel);
+    try {
+      await renderers[tab](panel);
+    } catch (e) {
+      if (panel.isConnected) panel.innerHTML = emptyBox('商城加载失败', e.message);
+    }
+  };
+
+  async function renderMallRank(box) {
     const rank = await A.get('/api/points/rank');
-    if (A.route !== '/mall' || A.query !== query) return;
-    view().innerHTML = mallHeader('rank') + V.rankTable(rank);
+    if (box.isConnected) box.innerHTML = V.rankTable(rank);
   }
 
-  async function renderMallPointLog() {
-    const query = A.query;
+  async function renderMallPointLog(box) {
     const log = await A.get('/api/points/log?page=1&page_size=30');
-    if (A.route !== '/mall' || A.query !== query) return;
+    if (!box.isConnected) return;
     const u = A.user;
     const nextLevel = (A.meta.levels || []).find((l) => l.threshold > u.points);
 
-    view().innerHTML = `
-      ${mallHeader('log', '首次通过题目、按时完成作业和在竞赛中获得 AC 都能获得积分')}
+    box.innerHTML = `
+      <p class="small muted" style="margin:0 0 12px">首次通过题目、按时完成作业和在竞赛中获得 AC 都能获得积分</p>
 
       <div class="grid points-summary">
         <div class="card" style="background:var(--gold-bg);border-color:var(--amber-line)">
@@ -249,22 +268,19 @@
         </tr>`).join('')}</tbody></table></div></div>`;
   };
 
-  V.mall = async function () {
-    const query = A.query;
-    if (query.tab === 'rank') return renderMallRank();
-    if (query.tab === 'redemptions' && A.isAdmin()) return renderMallRedemptions();
-    if (query.tab === 'log' && !A.isAdmin()) return renderMallPointLog();
-    if (A.isAdmin()) return V.adMall();
+  async function renderMallItems(box) {
     const [items, redemptions] = await Promise.all([
       A.get('/api/mall'),
       A.get('/api/redemptions'),
     ]);
-    if (A.route !== '/mall' || A.query !== query) return;
+    if (!box.isConnected) return;
     const myPoints = A.user.points;
 
-    view().innerHTML = `
-      ${mallHeader('', '用积分兑换奖品，兑换后凭记录找管理员领取',
-        `<div class="right"><span class="pts-chip">🪙 ${myPoints} <small>可用积分</small></span></div>`)}
+    box.innerHTML = `
+      <div class="flex" style="flex-wrap:wrap;gap:8px;margin-bottom:12px">
+        <p class="small muted" style="margin:0">用积分兑换奖品，兑换后凭记录找管理员领取</p>
+        <span class="pts-chip right">🪙 ${myPoints} <small>可用积分</small></span>
+      </div>
 
       ${items.length ? `<div class="grid grid-auto">${items.map((it) => {
         const out = it.stock === 0;
@@ -301,7 +317,7 @@
           </tr>`).join('')}</tbody></table></div>`
           : `<div class="card-body">${emptyBox('还没有兑换记录', '攒够积分来换点东西吧', '🧾')}</div>`}
       </div>`;
-  };
+  }
 
   V.redStatus = function (s) {
     return { pending: '<span class="badge warn">待处理</span>', approved: '<span class="badge info">已受理</span>',
@@ -328,6 +344,7 @@
   let profileRender = 0;
   V.profile = async function (tab = 'set') {
     if (!A.requireLogin()) return;
+    if (document.getElementById('pfBody')) A.preserveTabScroll();
     const render = ++profileRender;
     const d = await A.refreshMe();
     if (render !== profileRender || A.route !== '/profile') return;
@@ -2157,17 +2174,19 @@
   };
 
   // ---------- 商城管理
-  V.adMall = async function () {
-    const query = A.query;
+  async function renderAdminMallItems(box) {
     const items = await A.get('/api/admin/mall');
-    if (A.route !== '/mall' || A.query !== query) return;
-    view().innerHTML = `
-      ${mallHeader('', `共 ${items.length} 件商品`,
-        `<div class="right module-management-controls">
-          <button class="btn" onclick="V.openPointRules()">积分规则</button>
-          <button class="btn btn-primary" onclick="V.adminNewItem()">添加商品</button>
-        </div>`)}
-      <div class="card"><div class="table-wrap"><table class="tbl">
+    if (!box.isConnected) return;
+    box.innerHTML = `
+      <div class="card">
+        <div class="card-head" style="flex-wrap:wrap">
+          <span class="small muted">共 ${items.length} 件商品</span>
+          <div class="right module-management-controls">
+            <button class="btn" onclick="V.openPointRules()">积分规则</button>
+            <button class="btn btn-primary" onclick="V.adminNewItem()">添加商品</button>
+          </div>
+        </div>
+        <div class="table-wrap"><table class="tbl">
         <thead><tr><th style="width:60px"></th><th>商品</th><th style="width:100px">分类</th>
           <th class="num" style="width:90px">积分</th><th class="num" style="width:90px">库存</th>
           <th style="width:90px">状态</th><th style="width:150px"></th></tr></thead>
@@ -2184,7 +2203,7 @@
             <button class="btn btn-sm btn-ghost" style="color:var(--red)" onclick="V.adDelItem(${it.id})">删除</button>
           </td></tr>`).join('') || `<tr><td colspan="7">${emptyBox('商城为空')}</td></tr>`}</tbody>
       </table></div></div>`;
-  };
+  }
 
   V.openPointRules = async function () {
     const query = A.query;
@@ -2222,7 +2241,7 @@
     if (!(await A.confirm('删除商品不会影响已有兑换记录，确定吗？', { danger: true, okText: '删除' }))) return;
     await A.del('/api/admin/mall/' + id);
     A.toast('已删除');
-    if (A.route === '/mall' && A.query === query) await V.adMall();
+    if (A.route === '/mall' && A.query === query) await V.mall();
   };
 
   V.adminNewItem = function () {
@@ -2278,18 +2297,16 @@
       if (f.id) await A.put('/api/admin/mall/' + f.id, f);
       else await A.post('/api/admin/mall', f);
       A.closeModal(); A.toast('已保存');
-      if (A.route === '/mall' && !A.query.tab) await V.adMall();
+      if (A.route === '/mall' && !A.query.tab) await V.mall();
     } catch (e) { A.toast(e.message, 'err'); }
   };
 
   // ---------- 兑换处理
-  async function renderMallRedemptions() {
-    const query = A.query;
+  async function renderMallRedemptions(box) {
     const records = await A.get('/api/redemptions?all=1');
-    if (A.route !== '/mall' || A.query !== query) return;
-    const page = view();
-    page.innerHTML = mallHeader('redemptions') + renderAdminRedemptions(records);
-    page.querySelectorAll('[data-redemption-detail]').forEach((button) => {
+    if (!box.isConnected) return;
+    box.innerHTML = renderAdminRedemptions(records);
+    box.querySelectorAll('[data-redemption-detail]').forEach((button) => {
       const id = Number(button.dataset.redemptionDetail);
       button.addEventListener('click', () => showRedemptionDetail(records.find((record) => record.id === id)));
     });
@@ -2353,7 +2370,7 @@
     try {
       await A.post(`/api/redemptions/${id}/handle`, { action, note });
       A.toast('已处理');
-      if (A.route === '/mall' && A.query.tab === 'redemptions') await renderMallRedemptions();
+      if (A.route === '/mall' && A.query.tab === 'redemptions') await V.mall();
     } catch (e) { A.toast(e.message, 'err'); }
   };
 

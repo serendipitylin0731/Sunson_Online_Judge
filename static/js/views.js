@@ -619,9 +619,9 @@ ${text}</textarea></div>
       <div class="page-head">
         <div><h1 id="sTitle">评测记录</h1><p id="sSummary"></p></div>
         <div class="right">
-          ${A.user ? `<div class="tabs pill" style="margin:0">
-            <button class="tab ${!st.mine ? 'on' : ''}" onclick="V.sSet('mine',0)">全部</button>
-            <button class="tab ${st.mine ? 'on' : ''}" onclick="V.sSet('mine',1)">我的</button>
+          ${A.user ? `<div class="tabs pill" id="submissionTabs" style="margin:0">
+            ${[['全部', 0], ['我的', 1]].map(([label, value]) => `<button class="tab ${st.mine === value ? 'on' : ''}"
+              aria-pressed="${st.mine === value}" data-mine="${value}" onclick="V.sSet('mine',${value})">${label}</button>`).join('')}
           </div>` : ''}
         </div>
       </div>
@@ -642,7 +642,19 @@ ${text}</textarea></div>
     await V.loadSubs();
   };
 
-  V.sSet = function (k, v) { V.sState[k] = v; V.sState.page = 1; V.submissions(); };
+  V.sSet = function (k, v) {
+    V.sState[k] = v;
+    V.sState.page = 1;
+    if (k === 'mine') {
+      A.preserveTabScroll();
+      document.querySelectorAll('#submissionTabs [data-mine]').forEach((tab) => {
+        const active = Number(tab.dataset.mine) === v;
+        tab.classList.toggle('on', active);
+        tab.setAttribute('aria-pressed', String(active));
+      });
+    }
+    return V.loadSubs();
+  };
   V.sPage = function (p) { V.sState.page = p; V.loadSubs(); };
 
   V.loadSubs = async function () {
@@ -650,7 +662,8 @@ ${text}</textarea></div>
     const box = document.getElementById('slist');
     if (!box) return;
     const request = ++submissionsRequest;
-    box.innerHTML = '<div style="padding:40px;text-align:center;color:var(--muted)">加载中…</div>';
+    box.setAttribute('aria-busy', 'true');
+    if (!box.hasChildNodes()) box.innerHTML = '<div style="padding:40px;text-align:center;color:var(--muted)">加载中…</div>';
     const qs = new URLSearchParams(st.scopeKey);
     qs.set('page', st.page);
     qs.set('page_size', 25);
@@ -661,10 +674,14 @@ ${text}</textarea></div>
     try {
       d = await A.get('/api/submissions?' + qs.toString());
     } catch (e) {
-      if (box.isConnected && request === submissionsRequest) box.innerHTML = emptyBox('评测记录加载失败', e.message);
+      if (box.isConnected && request === submissionsRequest) {
+        box.setAttribute('aria-busy', 'false');
+        box.innerHTML = emptyBox('评测记录加载失败', e.message);
+      }
       return;
     }
     if (!box.isConnected || request !== submissionsRequest) return;
+    box.setAttribute('aria-busy', 'false');
     const scope = d.scope;
     const range = A.submissionPeriods[qs.get('period')];
     const name = scope ? `${scope.title} · 评测记录` : range ? '最近提交' : '评测记录';
@@ -872,7 +889,7 @@ ${text}</textarea></div>
 
       ${c.description ? `<div class="card" style="margin-bottom:16px"><div class="card-body md">${A.md(c.description)}</div></div>` : ''}
 
-      <div class="tabs">
+      <div class="tabs" id="contestTabs">
         <button class="tab ${tab === 'problems' ? 'on' : ''}" onclick="V.cSwitch('problems')">题目列表</button>
         <button class="tab ${tab === 'standings' ? 'on' : ''}" onclick="V.cSwitch('standings')">实时排名</button>
       </div>
@@ -883,8 +900,9 @@ ${text}</textarea></div>
   };
 
   V.cSwitch = function (t) {
+    A.preserveTabScroll();
     V.cTab = t;
-    document.querySelectorAll('.tabs .tab').forEach((el, i) => el.classList.toggle('on', ['problems', 'standings'][i] === t));
+    document.querySelectorAll('#contestTabs .tab').forEach((el, i) => el.classList.toggle('on', ['problems', 'standings'][i] === t));
     const box = document.getElementById('cBody');
     const c = V._contest;
     if (!box || !c) return;

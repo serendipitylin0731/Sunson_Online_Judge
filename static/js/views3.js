@@ -12,6 +12,7 @@
   }
 
   V.dState = { kind: '', keyword: '', page: 1 };
+  let discussRequest = 0;
 
   function kindBadge(kind) {
     return kind === 'solution'
@@ -50,15 +51,8 @@
   }
 
   // ============================================================ 讨论区列表
-  V.discuss = async function () {
+  function renderDiscussShell(st) {
     A.setCrumb([{ t: '讨论区' }]);
-    const st = V.dState;
-    const qs = new URLSearchParams({ page: st.page, page_size: 20 });
-    if (st.kind) qs.set('kind', st.kind);
-    if (st.keyword) qs.set('keyword', st.keyword);
-    const d = await A.get('/api/posts?' + qs.toString());
-    const s = d.stats;
-
     view().innerHTML = `
       <div class="page-head">
         <div><h1>讨论区</h1><p>题目思路、题解与提问都在这里；做题卡住时先来搜一搜</p></div>
@@ -69,27 +63,59 @@
       </div>
 
       <div class="grid grid-3" style="margin-bottom:18px">
-        <div class="stat"><div class="ico">💬</div><div><b>${s.total}</b><span>全部主题</span></div></div>
-        <div class="stat"><div class="ico">📘</div><div><b>${s.solutions}</b><span>题解</span></div></div>
-        <div class="stat"><div class="ico">🔥</div><div><b>${s.today}</b><span>近 24 小时新帖</span></div></div>
+        <div class="stat"><div class="ico">💬</div><div><b data-discuss-stat="total">—</b><span>全部主题</span></div></div>
+        <div class="stat"><div class="ico">📘</div><div><b data-discuss-stat="solutions">—</b><span>题解</span></div></div>
+        <div class="stat"><div class="ico">🔥</div><div><b data-discuss-stat="today">—</b><span>近 24 小时新帖</span></div></div>
       </div>
 
       <div class="card" style="margin-bottom:14px"><div class="card-body" style="padding:12px 16px">
         <div class="flex" style="gap:10px;flex-wrap:wrap">
-          <div class="tabs pill" style="margin:0;border:0">
+          <div class="tabs pill" id="dKind" style="margin:0;border:0">
             ${[['', '全部'], ['solution', '题解'], ['comment', '讨论']].map(([k, t]) =>
-              `<button class="tab ${st.kind === k ? 'on' : ''}" onclick="V.dSet('kind','${k}')">${t}</button>`).join('')}
+              `<button class="tab" data-kind="${k}" onclick="V.dSet('kind','${k}')">${t}</button>`).join('')}
           </div>
           <div class="search-box" style="flex:1;min-width:200px;max-width:340px">
             ${A.icon('search', 15)}
             <input class="input" id="dKw" placeholder="搜索标题或内容，回车确认" value="${A.esc(st.keyword)}"
               onkeydown="if(event.key==='Enter')V.dSearch(this.value)">
           </div>
-          ${st.keyword ? `<button class="btn btn-sm btn-ghost" onclick="V.dSearch('')">清空搜索</button>` : ''}
+          <button class="btn btn-sm btn-ghost" id="dClear" onclick="V.dSearch('')">清空搜索</button>
         </div>
       </div></div>
+      <div id="dResults"><div class="muted" style="padding:40px;text-align:center">加载中…</div></div>`;
+  }
 
-      ${d.items.length ? `<div class="post-list">${d.items.map(postCard).join('')}</div>
+  V.discuss = async function () {
+    const st = { ...V.dState };
+    if (!document.getElementById('dResults')) renderDiscussShell(st);
+    const results = document.getElementById('dResults');
+    const request = ++discussRequest;
+    const qs = new URLSearchParams({ page: st.page, page_size: 20 });
+    if (st.kind) qs.set('kind', st.kind);
+    if (st.keyword) qs.set('keyword', st.keyword);
+    document.querySelectorAll('#dKind .tab').forEach((button) => {
+      const active = button.dataset.kind === st.kind;
+      button.classList.toggle('on', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    document.getElementById('dClear').style.display = st.keyword ? '' : 'none';
+    results.setAttribute('aria-busy', 'true');
+    let d;
+    try {
+      d = await A.get('/api/posts?' + qs.toString());
+    } catch (e) {
+      if (results.isConnected && request === discussRequest) {
+        results.removeAttribute('aria-busy');
+        results.innerHTML = `<div class="card"><div class="card-body">${emptyBox('讨论加载失败', e.message)}</div></div>`;
+      }
+      return;
+    }
+    if (!results.isConnected || request !== discussRequest) return;
+    results.removeAttribute('aria-busy');
+    view().querySelectorAll('[data-discuss-stat]').forEach((stat) => {
+      stat.textContent = d.stats[stat.dataset.discussStat];
+    });
+    results.innerHTML = d.items.length ? `<div class="post-list">${d.items.map(postCard).join('')}</div>
         ${d.total > d.page_size ? `<div class="pager">
           <button ${d.page <= 1 ? 'disabled' : ''} onclick="V.dPage(${d.page - 1})">上一页</button>
           <span class="info">第 ${d.page} / ${Math.ceil(d.total / d.page_size)} 页 · 共 ${d.total} 帖</span>
@@ -97,12 +123,22 @@
         </div>` : ''}`
         : `<div class="card"><div class="card-body">${emptyBox(
           st.keyword ? '没有找到相关帖子' : '讨论区还很安静',
-          st.keyword ? '换个关键词试试' : '发第一个帖子，问题、思路、题解都欢迎', '🌱')}</div></div>`}`;
+          st.keyword ? '换个关键词试试' : '发第一个帖子，问题、思路、题解都欢迎', '🌱')}</div></div>`;
   };
 
-  V.dSet = function (k, v) { V.dState[k] = v; V.dState.page = 1; V.discuss(); };
+  V.dSet = function (k, v) {
+    A.preserveTabScroll();
+    V.dState[k] = v;
+    V.dState.page = 1;
+    V.discuss();
+  };
   V.dPage = function (p) { V.dState.page = p; V.discuss(); };
-  V.dSearch = function (v) { V.dState.keyword = (v || '').trim(); V.dState.page = 1; V.discuss(); };
+  V.dSearch = function (v) {
+    V.dState.keyword = (v || '').trim();
+    V.dState.page = 1;
+    document.getElementById('dKw').value = V.dState.keyword;
+    V.discuss();
+  };
 
   // ============================================================ 帖子详情
   V.postDetail = async function (id) {
