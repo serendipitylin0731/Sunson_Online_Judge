@@ -45,8 +45,8 @@
     if (h > 0) return h + ' 小时 ' + m + ' 分';
     return m + ' 分钟';
   }
-  function hms(endStr) {
-    const end = new Date(String(endStr).replace(' ', 'T')).getTime();
+  function hms(endTime) {
+    const end = typeof endTime === 'number' ? endTime : new Date(String(endTime).replace(' ', 'T')).getTime();
     let ms = end - Date.now();
     if (ms <= 0) return '00:00:00';
     const d = Math.floor(ms / 86400000);
@@ -571,6 +571,7 @@
     document.querySelectorAll('[data-cd]').forEach((el) => {
       el.textContent = hms(el.getAttribute('data-cd'));
     });
+    V.updateAssignmentTimers?.();
   }, 1000);
 
   // ---------------------------------------------------------- 启动

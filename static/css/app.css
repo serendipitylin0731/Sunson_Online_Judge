@@ -492,6 +492,10 @@ table.tbl td.center, table.tbl th.center { text-align: center; }
 .badge.info { background: var(--blue-soft); color: var(--blue); }
 .badge.primary { background: var(--primary-soft); color: var(--primary); }
 .assignment-audience { max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+.assignment-card-meta { margin-bottom: 8px; flex-wrap: wrap; }
+.assignment-completion { margin-right: 4px; font-size: 20px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.assignment-time-label { margin-bottom: 5px; font-variant-numeric: tabular-nums; }
+.assignment-detail-timer { margin-top: 12px; max-width: 420px; }
 
 .tag {
   display: inline-block; font-size: 11px; padding: 2px 7px; border-radius: 5px;

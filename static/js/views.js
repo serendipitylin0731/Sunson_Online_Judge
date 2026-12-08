@@ -611,7 +611,7 @@ ${text}</textarea></div>
               `<option value="${k}" ${st.status === k ? 'selected' : ''}>${label}</option>`).join('')}
           </select>
           ${A.isAdmin() ? `<div class="search-box filter-search">${A.icon('search', 15)}
-            <input class="input" placeholder="搜索姓名 / 昵称 / 账号 / UID" value="${A.esc(st.keyword)}"
+            <input class="input" placeholder="搜索姓名 / 昵称 / UID" value="${A.esc(st.keyword)}"
               onkeydown="if(event.key==='Enter')V.sSet('keyword',this.value)"></div>` : ''}
           <button class="btn btn-ghost btn-sm" onclick="location.reload()">刷新</button>
         </div>
@@ -889,6 +889,45 @@ ${text}</textarea></div>
   // ============================================================ 作业
   const ASTAT = { upcoming: ['未开始', 'info'], running: ['进行中', 'ok'], ended: ['已截止', 'err'] };
 
+  function assignmentCompletion(a) {
+    return `<strong class="assignment-completion" title="已完成题数">${a.solved}<span class="muted">/${a.problem_count}</span></strong>`;
+  }
+
+  function assignmentTimer(a) {
+    const start = a.start_ts != null ? a.start_ts * 1000 : new Date(String(a.start_at).replace(' ', 'T')).getTime();
+    const end = a.end_ts != null ? a.end_ts * 1000 : new Date(String(a.end_at).replace(' ', 'T')).getTime();
+    return `<div class="assignment-timer" data-assignment-start="${start}" data-assignment-end="${end}">
+      <div class="flex small muted assignment-time-label"><span data-assignment-time-label>剩余时间</span><span class="right" data-assignment-time></span></div>
+      <div class="progress" role="progressbar" aria-label="作业剩余时间"><i></i></div>
+    </div>`;
+  }
+
+  V.updateAssignmentTimers = function () {
+    const now = Date.now();
+    document.querySelectorAll('[data-assignment-start]').forEach((timer) => {
+      const start = Number(timer.dataset.assignmentStart);
+      const end = Number(timer.dataset.assignmentEnd);
+      const valid = Number.isFinite(start) && Number.isFinite(end) && start < end;
+      const bar = timer.querySelector('.progress');
+      const time = timer.querySelector('[data-assignment-time]');
+      bar.hidden = !valid;
+      if (!valid) {
+        time.textContent = '—';
+        return;
+      }
+      const state = now < start ? 'upcoming' : now < end ? 'running' : 'ended';
+      const pct = Math.max(0, Math.min(100, (end - now) / (end - start) * 100));
+      bar.firstElementChild.style.width = pct.toFixed(2) + '%';
+      bar.setAttribute('aria-valuenow', Math.round(pct));
+      timer.querySelector('[data-assignment-time-label]').textContent = state === 'upcoming' ? '距开始' : '剩余时间';
+      time.textContent = A.hms(state === 'upcoming' ? start : end);
+      const badge = timer.closest('.card').querySelector('[data-assignment-status]');
+      const [label, style] = ASTAT[state];
+      badge.textContent = label;
+      badge.className = 'badge ' + style;
+    });
+  };
+
   V.assignments = async function () {
     A.setCrumb([{ t: '作业' }]);
     const list = await A.get('/api/assignments');
@@ -899,57 +938,47 @@ ${text}</textarea></div>
       </div>
       ${list.length ? `<div class="grid grid-2">${list.map((a) => {
         const [txt, cls] = ASTAT[a.status] || ['', ''];
-        const pct = a.problem_count ? Math.round(a.solved / a.problem_count * 100) : 0;
         return `<div class="card card-hover" style="cursor:pointer" onclick="App.go('#/assignment/${a.id}')">
           <div class="card-body">
-            <div class="flex" style="margin-bottom:8px;flex-wrap:wrap">
-              <span class="badge ${cls}">${txt}</span>
+            <div class="flex assignment-card-meta">
+              ${assignmentCompletion(a)}
+              <span class="badge ${cls}" data-assignment-status>${txt}</span>
               <span class="badge" style="background:var(--amber-soft);color:var(--amber)">+${a.reward} 积分</span>
               ${(a.class_names && a.class_names.length)
                 ? `<span class="badge info assignment-audience" title="${A.esc(a.audience)}">${A.esc(a.class_names[0])}${a.class_names.length > 1 ? ' 等 ' + a.class_names.length + ' 个班' : ''}</span>`
                 : '<span class="badge">全体</span>'}
-              <span class="right small muted">${a.problem_count} 题</span>
             </div>
             <h3 style="font-size:16px;margin-bottom:6px">${A.esc(a.title)}</h3>
-            <p class="small muted" style="margin:0 0 12px">截止 ${A.fmtDate(a.end_at)} · ${A.remain(a.end_at)}</p>
-            <div class="flex small" style="margin-bottom:6px">
-              <span class="muted">完成进度</span>
-              <span class="right"><b>${a.solved}</b><span class="muted"> / ${a.problem_count}</span></span>
-            </div>
-            <div class="progress ${pct === 100 ? 'green' : ''}"><i style="width:${pct}%"></i></div>
+            <p class="small muted" style="margin:0 0 12px">截止 ${A.fmtDate(a.end_at)}</p>
+            ${assignmentTimer(a)}
           </div>
         </div>`;
       }).join('')}</div>` : `<div class="card"><div class="card-body">${emptyBox('暂无作业', '老师还没布置作业', '📚')}</div></div>`}`;
+    V.updateAssignmentTimers();
   };
 
   V.assignment = async function (id) {
     const a = await A.get('/api/assignments/' + id);
     A.setCrumb([{ t: '作业', href: '#/assignments' }, { t: a.title }]);
     const [txt, cls] = ASTAT[a.status] || ['', ''];
-    const pct = a.problem_count ? Math.round(a.solved / a.problem_count * 100) : 0;
 
     view().innerHTML = `
       <div class="card" style="margin-bottom:16px">
         <div class="card-body" style="padding:22px 24px">
-          <div class="flex" style="margin-bottom:8px;flex-wrap:wrap">
-            <span class="badge ${cls}">${txt}</span>
+          <div class="flex assignment-card-meta">
+            ${assignmentCompletion(a)}
+            <span class="badge ${cls}" data-assignment-status>${txt}</span>
             <span class="badge" style="background:var(--amber-soft);color:var(--amber)">完成后 +${a.reward} 积分</span>
             ${(a.class_names && a.class_names.length)
               ? `<span class="badge info assignment-audience">下发：${A.esc(a.audience)}</span>`
               : '<span class="badge">全体学生</span>'}
-            ${a.done ? '<span class="badge ok">✓ 已完成</span>' : ''}
           </div>
           <h1 style="font-size:21px;margin-bottom:8px">${A.esc(a.title)}</h1>
           <div class="flex small muted" style="gap:16px;flex-wrap:wrap">
             <span>${A.icon('clock', 14)} 截止 ${A.fmtDate(a.end_at)}</span>
-            <span>${a.status === 'ended' ? '已截止' : '剩余 ' + A.remain(a.end_at)}</span>
             ${A.isAdmin() ? `<span class="right"><button class="btn btn-sm" onclick="V.adminEditAssignment(${a.id})">编辑作业</button></span>` : ''}
           </div>
-          <div style="margin-top:16px;max-width:420px">
-            <div class="flex small" style="margin-bottom:5px"><span class="muted">我的完成度</span>
-              <span class="right"><b>${a.solved}</b><span class="muted"> / ${a.problem_count}</span></span></div>
-            <div class="progress ${pct === 100 ? 'green' : ''}"><i style="width:${pct}%"></i></div>
-          </div>
+          <div class="assignment-detail-timer">${assignmentTimer(a)}</div>
         </div>
       </div>
 
@@ -982,6 +1011,7 @@ ${text}</textarea></div>
             ${a.problems.map((p) => `<td class="center">${r.cells[p.problem_id] ? '<span class="st-cell ac">✓</span>' : '<span class="st-cell zero">·</span>'}</td>`).join('')}
           </tr>`).join('')}</tbody></table></div>
       </div>` : ''}`;
+    V.updateAssignmentTimers();
   };
 
   // ============================================================ 登录 / 注册
@@ -996,8 +1026,8 @@ ${text}</textarea></div>
           <p>登录后即可提交代码、参赛和做作业</p>
         </div>
         <div class="card"><div class="card-body" style="padding:22px">
-          <div class="field"><label class="label">用户名</label>
-            <input class="input" id="lgUser" autocomplete="username" placeholder="请输入用户名"></div>
+          <div class="field"><label class="label" for="lgUser">UID / 管理员登录标识</label>
+            <input class="input" id="lgUser" autocomplete="username" placeholder="请输入 UID"></div>
           <div class="field"><label class="label">密码</label>
             <input class="input" id="lgPass" type="password" autocomplete="current-password" placeholder="请输入密码"></div>
           <button class="btn btn-primary btn-block btn-lg" onclick="V.doLogin()">登录</button>
@@ -1017,11 +1047,11 @@ ${text}</textarea></div>
   };
 
   V.doLogin = async function () {
-    const u = document.getElementById('lgUser').value.trim();
+    const uid = document.getElementById('lgUser').value.trim();
     const p = document.getElementById('lgPass').value;
-    if (!u || !p) return A.toast('请输入用户名和密码', 'err');
+    if (!uid || !p) return A.toast('请输入登录标识和密码', 'err');
     try {
-      const r = await A.post('/api/auth/login', { username: u, password: p });
+      const r = await A.post('/api/auth/login', { uid, password: p });
       A.setUser(r.user);
       A.toast('欢迎回来，' + r.user.display_name);
       A.go(V._loginNext || '#/', true);
@@ -1047,11 +1077,13 @@ ${text}</textarea></div>
           <p>${s.auto_approve ? '注册后可直接登录' : '提交申请后需要管理员审核通过才能登录'}</p>
         </div>
         <div class="card"><div class="card-body" style="padding:22px">
-          <div class="field"><label class="label">用户名 <span class="req">*</span></label>
-            <input class="input" id="rgUser" placeholder="3-20 位字母、数字或下划线">
+          <div class="field"><label class="label" for="rgUser">UID <span class="req">*</span></label>
+            <input class="input" id="rgUser" maxlength="64" autocomplete="username" placeholder="请输入教师分配的 UID">
             <div class="hint">登录用，注册后不可修改</div></div>
-          <div class="field"><label class="label">昵称 <span class="req">*</span></label>
-            <input class="input" id="rgName" placeholder="显示在排行榜上的名字"></div>
+          <div class="field"><label class="label" for="rgRealName">真实姓名 <span class="req">*</span></label>
+            <input class="input" id="rgRealName" maxlength="20" autocomplete="name" placeholder="请输入真实姓名"></div>
+          <div class="field"><label class="label" for="rgName">昵称</label>
+            <input class="input" id="rgName" maxlength="20" placeholder="选填，留空时自动生成"></div>
           <div class="form-grid">
             <div class="field"><label class="label">密码 <span class="req">*</span></label>
               <input class="input" id="rgPass" type="password" placeholder="至少 6 位"></div>
@@ -1067,14 +1099,16 @@ ${text}</textarea></div>
   };
 
   V.doRegister = async function () {
-    const username = document.getElementById('rgUser').value.trim();
+    const uid = document.getElementById('rgUser').value.trim();
+    const real_name = document.getElementById('rgRealName').value.trim();
     const display_name = document.getElementById('rgName').value.trim();
     const password = document.getElementById('rgPass').value;
     const password2 = document.getElementById('rgPass2').value;
     const email = document.getElementById('rgMail').value.trim();
+    if (!uid || !real_name) return A.toast('请填写 UID 和真实姓名', 'err');
     if (password !== password2) return A.toast('两次输入的密码不一致', 'err');
     try {
-      const r = await A.post('/api/auth/register', { username, password, display_name, email });
+      const r = await A.post('/api/auth/register', { uid, real_name, password, display_name, email });
       A.toast(r.message);
       V._regDone = true;
       setTimeout(() => A.go('#/login'), 1200);

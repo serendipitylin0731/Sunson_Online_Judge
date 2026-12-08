@@ -221,7 +221,7 @@
           <td><span class="medal ${u.rank <= 3 ? 'm' + u.rank : ''}">${u.rank}</span></td>
           <td><div class="flex">
             <div><div class="cell-title">${A.esc(u.display_name)}</div>
-            ${A.isAdmin() ? `<div class="cell-sub">@${A.esc(u.username)}</div>` : ''}</div></div></td>
+            ${A.isAdmin() ? `<div class="cell-sub">${A.esc(u.username)}</div>` : ''}</div></div></td>
           <td class="small muted">${A.esc(u.level)}</td>
           <td class="num small">${u.solved}</td>
           <td class="num"><b style="color:var(--amber)">${u.points}</b></td>
@@ -328,7 +328,7 @@
               ${u.role === 'admin' ? '<span class="badge primary">管理员</span>' : ''}
               <span class="badge" style="background:var(--amber-soft);color:var(--amber)">${A.esc(u.level)}</span>
             </div>
-            <div class="small muted" style="margin-top:3px">@${A.esc(u.username)} · 注册于 ${A.fmtDate(u.created_at)}</div>
+            <div class="small muted" style="margin-top:3px">${u.uid ? 'UID' : '登录标识'} ${A.esc(u.username)} · 注册于 ${A.fmtDate(u.created_at)}</div>
             <div class="small" style="margin-top:6px;color:var(--text-2)">${A.esc(u.bio || '这个人很懒，什么都没写。')}</div>
           </div>
           <div class="flex" style="gap:22px">
@@ -373,15 +373,18 @@
     }
 
     if (tab === 'set') {
+      const nameReadOnly = u.role === 'user' || u.name_locked;
       box.innerHTML = `<div class="card"><div class="card-head"><h3>个人资料</h3></div>
         <form class="card-body" id="profileForm" onsubmit="event.preventDefault(); V.saveProfile(this)">
           <div class="form-grid">
+            ${u.role === 'user' || u.uid ? `<div class="field"><label class="label" for="pfUid">UID</label>
+              <input class="input" id="pfUid" readonly value="${A.esc(u.uid || '')}" placeholder="待管理员分配"></div>` : ''}
             <div class="field"><label class="label" for="pfName">昵称</label>
               <input class="input" id="pfName" name="display_name" required maxlength="20" value="${A.esc(u.display_name)}"></div>
             <div class="field"><label class="label" for="pfRealName">真实姓名</label>
               <input class="input" id="pfRealName" name="real_name" autocomplete="name" maxlength="20" value="${A.esc(u.real_name || '')}"
-                ${u.name_locked ? 'readonly aria-describedby="pfNameLocked"' : 'placeholder="选填"'}>
-              ${u.name_locked ? '<div class="hint" id="pfNameLocked">由教师导入，姓名已锁定。</div>' : ''}
+                ${nameReadOnly ? 'readonly aria-describedby="pfNameLocked" placeholder="待管理员补录"' : 'placeholder="选填"'}>
+              ${nameReadOnly ? '<div class="hint" id="pfNameLocked">姓名和 UID 由管理员管理。</div>' : ''}
             </div>
             <div class="field"><label class="label" for="pfMail">邮箱</label>
               <input class="input" id="pfMail" name="email" inputmode="email" autocomplete="email" value="${A.esc(u.email || '')}" placeholder="选填"></div>
@@ -955,7 +958,7 @@
       ${pending.length ? `<div class="card" style="margin-bottom:16px;border-color:var(--amber-line)">
         <div class="card-head"><h3>待审核注册申请（${pending.length}）</h3></div>
         <div class="table-wrap"><table class="tbl">
-          <thead><tr><th>用户名</th><th>姓名 / 昵称</th><th>邮箱</th><th>申请时间</th><th class="num"></th></tr></thead>
+          <thead><tr><th>登录标识</th><th>姓名 / 昵称</th><th>邮箱</th><th>申请时间</th><th class="num"></th></tr></thead>
           <tbody>${pending.map((u) => `<tr>
             <td class="mono">${A.esc(u.username)}</td><td>${A.esc(u.real_name || u.display_name)}</td>
             <td class="small muted">${A.esc(u.email || '—')}</td>
@@ -973,7 +976,7 @@
               <option value="">全部班级</option>
               ${classes.map((c) => `<option value="${c.id}" ${String(c.id) === String(cid) ? 'selected' : ''}>${A.esc(c.name)}（${c.member_count}）</option>`).join('')}
             </select>
-            <input class="input filter-search" id="uSearch" placeholder="搜索姓名 / 账号 / UID"
+            <input class="input filter-search" id="uSearch" placeholder="搜索姓名 / 昵称 / UID"
               aria-label="搜索用户" value="${A.esc(kw)}"
               onkeydown="if(event.key==='Enter')V.adSearchUser(this.value)">
             <a class="btn btn-sm" href="/api/admin/export/grades?scope=overall">导出总成绩</a>
@@ -1006,7 +1009,7 @@
               onchange="V.uselOne(${u.id}, this.checked)"></td>
             <td><div class="flex">
               <div><div class="cell-title">${A.esc(u.real_name || u.display_name)}</div>
-              <div class="cell-sub">@${A.esc(u.username)}${u.uid ? ` · UID ${A.esc(u.uid)}` : ''}</div></div></div></td>
+              <div class="cell-sub">${u.uid ? 'UID' : '登录标识'} ${A.esc(u.username)}</div></div></div></td>
             <td>${u.role === 'admin' ? '<span class="badge primary">管理员</span>' : '<span class="badge">学生</span>'}</td>
             <td>${{ active: '<span class="badge ok">正常</span>', pending: '<span class="badge warn">待审核</span>',
               banned: '<span class="badge err">已封禁</span>' }[u.status] || u.status}</td>
@@ -1020,6 +1023,7 @@
               <button class="btn btn-sm btn-ghost" data-name="${A.esc(u.real_name || u.display_name)}"
                 onclick="V.adAdjust(${u.id}, this.dataset.name)">调积分</button>
               <button class="btn btn-sm btn-ghost" onclick="V.adResetPw(${u.id})">重置密码</button>
+              ${u.role === 'user' && !u.uid ? `<button class="btn btn-sm btn-ghost" onclick="V.adSetUid(${u.id}, ${!u.real_name})">补录 UID</button>` : ''}
               ${u.role === 'admin'
                 ? (u.id !== A.user.id ? `<button class="btn btn-sm btn-ghost" onclick="V.adUserAct(${u.id},'set_role','user')">降为学生</button>` : '')
                 : `<button class="btn btn-sm btn-ghost" onclick="V.adUserAct(${u.id},'set_role','admin')">设为管理员</button>`}
@@ -1115,6 +1119,39 @@
     } catch (e) { A.toast(e.message, 'err'); }
   };
 
+  V.adSetUid = function (id, missingName) {
+    const modal = A.modal({
+      title: '补录学生 UID',
+      size: 'sm',
+      body: `<form id="setUidForm">
+        <div class="field"><label class="label" for="newStudentUid">UID</label>
+          <input class="input" id="newStudentUid" name="uid" maxlength="64" placeholder="例如 070305" required>
+          <div class="hint">保存后学生使用此 UID 和原密码登录。</div></div>
+        ${missingName ? `<div class="field"><label class="label" for="newStudentName">真实姓名</label>
+          <input class="input" id="newStudentName" name="real_name" maxlength="20" placeholder="填写姓名用于班级名单核对" required></div>` : ''}
+      </form>`,
+      footer: `<button class="btn" onclick="App.closeModal()">取消</button>
+        <button class="btn btn-primary" type="submit" form="setUidForm">保存 UID</button>`,
+    });
+    const form = modal.querySelector('#setUidForm');
+    const save = modal.querySelector('[type="submit"]');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (save.disabled) return;
+      save.disabled = true;
+      try {
+        await A.post(`/api/admin/users/${id}`, {
+          action: 'set_uid', uid: form.elements.uid.value.trim(), real_name: form.elements.real_name?.value.trim() || '',
+        });
+        if (modal.isConnected) A.closeModal();
+        A.toast('UID 已保存');
+        if (V.adminTab === 'users') V.adUsers();
+      } catch (e) { A.toast(e.message, 'err'); }
+      finally { save.disabled = false; }
+    });
+    form.elements.uid.focus();
+  };
+
   V.adResetPw = async function (id) {
     const pw = await A.prompt({ title: '重置密码', label: '新密码', value: '123456', hint: '请把新密码告知该用户' });
     if (!pw) return;
@@ -1207,7 +1244,7 @@
       body: `
         <div class="flex" style="margin-bottom:12px;flex-wrap:wrap">
           <div class="search-box" style="flex:1;max-width:280px">${A.icon('search', 15)}
-            <input class="input" id="cmSearch" placeholder="搜索姓名 / 用户名 / UID" oninput="V.cmFilter(this.value)"></div>
+            <input class="input" id="cmSearch" placeholder="搜索姓名 / UID" oninput="V.cmFilter(this.value)"></div>
           <span class="small muted right">已选 <b id="cmCount">${sel.size}</b> / ${students.length} 人</span>
         </div>
         <div class="cm-list" id="cmList">
@@ -1217,7 +1254,7 @@
 
               <span style="flex:1;min-width:0">
                 <span class="cell-title">${A.esc(u.real_name || u.display_name)}</span>
-                <span class="cell-sub">@${A.esc(u.username)}${u.uid ? ` · UID ${A.esc(u.uid)}` : ''}</span>
+                <span class="cell-sub">${u.uid ? 'UID' : '登录标识'} ${A.esc(u.username)}</span>
               </span>
               ${u.classes && u.classes.length ? `<span class="tag">${A.esc(u.classes[0])}</span>` : ''}
             </label>`).join('') || '<div class="muted small" style="padding:16px">还没有学生账号</div>'}
@@ -1654,27 +1691,21 @@
       body: `
         <form id="studentImportForm">
         <a class="btn btn-sm" href="/api/admin/users/template" download>下载 Excel 模板</a>
-        <p class="hint">填写姓名和 UID。新账号还需填写账号名和密码。昵称选填，留空时自动生成 12 位字母数字昵称。</p>
+        <p class="hint">表格依次填 UID、姓名、密码和昵称。学生使用 UID 登录。昵称选填，留空时自动生成 12 位字母数字昵称。</p>
         <p class="hint">UID 推荐 6 位数字，由两位年级、两位班级和两位学号组成，例如 <code>070305</code>。模板中的 UID 列已设置为文本。</p>
         ${isClass ? `<div class="field">
           <label class="label" for="impClassName">班级名称</label>
           <input class="input" id="impClassName" name="class_name" maxlength="30" required placeholder="例如：高一（1）班">
           <div class="hint">已有同名班级时追加成员。UID 和姓名匹配的学生直接加入班级。</div>
-        </div>` : '<p class="hint">UID 和姓名匹配的已有账号会跳过。若要给旧账号补 UID，请填写原账号名和姓名。</p>'}
+        </div>` : '<p class="hint">UID 和姓名匹配的已有账号会跳过。旧账号可在用户列表中补录 UID。</p>'}
         <div class="field">
           <label class="label" for="impFile">学生名单（Excel 或 CSV）</label>
           <input class="input" type="file" id="impFile" name="file" accept=".xlsx,.csv" required>
         </div>
-        <div class="form-grid">
-          ${isClass ? '' : `<div class="field"><label class="label" for="impDup">旧表重复账号（无 UID）</label>
-            <select class="select" id="impDup" name="on_duplicate">
-              <option value="skip">跳过</option><option value="update">更新密码</option>
-            </select></div>`}
-          <div class="field"><label class="label" for="impStatus">新账号状态</label>
-            <select class="select" id="impStatus" name="status">
-              <option value="active">正常，可立即登录</option><option value="pending">待审核</option>
-            </select></div>
-        </div>
+        <div class="field"><label class="label" for="impStatus">新账号状态</label>
+          <select class="select" id="impStatus" name="status">
+            <option value="active">正常，可立即登录</option><option value="pending">待审核</option>
+          </select></div>
         </form>
         <div id="impResult"></div>`,
       footer: `<button class="btn" onclick="App.closeModal()">关闭</button>
@@ -1718,18 +1749,17 @@
             ${r.class_name ? `<div class="stat"><b>${r.joined}</b><span>加入班级</span></div>
               <div class="stat"><b>${r.reused}</b><span>其中已有账号</span></div>
               <div class="stat"><b>${r.already_members}</b><span>已在班级</span></div>`
-              : `<div class="stat"><b>${r.updated}</b><span>密码已更新</span></div>
-              <div class="stat"><b>${r.skipped}</b><span>跳过</span></div>`}
+              : `<div class="stat"><b>${r.skipped}</b><span>跳过</span></div>`}
           </div>
         </div>
         ${issues.length ? `<div class="table-wrap" style="border-top:1px solid var(--border)">
           <table class="tbl">
-            <thead><tr><th style="width:70px">行号</th><th>UID</th><th>账号名</th>
+            <thead><tr><th style="width:70px">行号</th><th>UID</th><th>姓名</th>
               <th style="width:80px">类型</th><th>说明</th></tr></thead>
             <tbody>${issues.map((i) => `<tr>
               <td class="num small">${i.row}</td>
               <td class="mono small">${A.esc(i.uid || '—')}</td>
-              <td class="mono small">${A.esc(i.username || '—')}</td>
+              <td class="small">${A.esc(i.name || '—')}</td>
               <td>${kinds[i.kind] || A.esc(i.kind)}</td>
               <td class="small">${A.esc(i.reason)}</td></tr>`).join('')}</tbody></table></div>` : ''}
         ${r.issue_count > issues.length ? `<p class="card-body tight small muted">共 ${r.issue_count} 条结果，显示前 ${issues.length} 条。</p>` : ''}
@@ -2388,7 +2418,7 @@
               <button class="btn btn-primary" onclick="V.saveLoginGuard()">保存登录保护</button>
               <div class="hint" style="margin-top:8px">
                 自己也被锁了、进不了后台？在项目目录执行
-                <code>python tools\login_guard.py --unlock 用户名</code> 即可解锁。</div>
+                <code>python tools/login_guard.py --unlock 登录标识</code> 即可解锁。</div>
             </div>
             <div>
               <div class="hint" style="margin-bottom:6px">当前被锁定（${locked.length}）</div>
