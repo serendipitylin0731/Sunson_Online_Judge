@@ -18,6 +18,8 @@ import datetime
 import threading
 import traceback
 from collections import Counter
+from dataclasses import dataclass, field
+from itertools import count
 from pathlib import Path, PurePosixPath
 
 from . import code_template, db, judge, plagiarism, problem_import, xlsx
@@ -195,9 +197,27 @@ def can_see_assignment(conn, a, user):
 # =====================================================================
 # 评测队列
 # =====================================================================
-JUDGE_QUEUE = queue.Queue()
+JUDGE_QUEUE = queue.PriorityQueue()
 WORKERS = []
 _worker_lock = threading.Lock()
+_judge_sequence = count()
+_SUBMISSION_PRIORITY, _SAMPLE_PRIORITY = 0, 1
+_MAX_SAMPLE_JOBS = 32
+_MAX_SAMPLE_RESULTS = 256
+_SAMPLE_RESULT_TTL = 300
+_sample_lock = threading.Lock()
+_sample_active = {}
+_sample_results = {}
+
+
+@dataclass
+class _SampleRun:
+    user_id: int
+    problem_id: int
+    status: str = 'PD'
+    cases: list = field(default_factory=list)
+    message: str = ''
+    expires_at: float = 0
 
 
 def judge_interpreter():
@@ -219,13 +239,85 @@ def judge_interpreter():
 
 
 def enqueue(sid):
-    JUDGE_QUEUE.put(sid)
+    JUDGE_QUEUE.put((_SUBMISSION_PRIORITY, next(_judge_sequence), sid))
+
+
+def _prune_sample_results(now):
+    # 调用方须持有 _sample_lock。结果按完成顺序存放。
+    while _sample_results:
+        oldest = next(iter(_sample_results))
+        if len(_sample_results) <= _MAX_SAMPLE_RESULTS and _sample_results[oldest].expires_at > now:
+            break
+        del _sample_results[oldest]
+
+
+def _finish_sample_run(run_id, status, cases, message):
+    with _sample_lock:
+        run = _sample_active.pop(run_id, None)
+        if run is not None:
+            run.status, run.cases, run.message = status, cases, message
+            _store_sample_result(run_id, run)
+
+
+def _store_sample_result(run_id, run):
+    # 调用方须持有 _sample_lock。
+    now = time.monotonic()
+    run.expires_at = now + _SAMPLE_RESULT_TTL
+    _sample_results[run_id] = run
+    _prune_sample_results(now)
+
+
+def _sample_problem(conn, pid, user):
+    need(0 < pid <= 2**63 - 1, '题目不存在', 404)
+    problem = db.one(conn.execute(
+        'SELECT id,visible,contest_only,samples,code_template,score_mode,time_limit,memory_limit '
+        'FROM problems WHERE id=?', (pid,)))
+    need(problem, '题目不存在', 404)
+    check_problem_access(conn, problem, user)
+    return problem
+
+
+def _public_sample_cases(problem):
+    samples = jl(problem['samples'], [])
+    need(isinstance(samples, list) and all(
+        isinstance(sample, dict) and all(isinstance(sample.get(key), str) for key in ('input', 'output'))
+        for sample in samples), '题目样例格式不正确，请联系管理员')
+    need(samples, '这道题没有公开样例，无法试运行')
+    return samples
+
+
+def _judge_sample_run(run_id, code, samples, time_limit, memory_limit):
+    with _sample_lock:
+        run = _sample_active[run_id]
+        run.status = 'JD'
+    cases = []
+    try:
+        with db.get_conn() as conn:
+            user = db.one(conn.execute(
+                "SELECT id,role FROM users WHERE id=? AND status='active'", (run.user_id,)))
+            need(user, '账号不可用', 403)
+            _sample_problem(conn, run.problem_id, user)
+        status, _, _, cases, message = judge.judge(code, samples, time_limit, memory_limit, python=judge_interpreter())
+    except ApiError as exc:
+        status, message = 'SE', exc.message
+    except Exception:
+        traceback.print_exc()
+        status, message = 'SE', '样例评测系统异常，请联系管理员'
+    message = message[:1200]
+    for case in cases:
+        if case['status'] == 'SE':
+            case['message'] = '样例评测系统异常，请联系管理员'
+    # 编译失败或评测环境故障会中断 judge，其他样例仍给出明确结果。
+    unfinished_status = 'CE' if status == 'CE' else 'SE'
+    cases.extend({'case': i, 'status': unfinished_status, 'time': 0, 'message': message}
+                 for i in range(len(cases) + 1, len(samples) + 1))
+    _finish_sample_run(run_id, status, cases, message)
 
 
 def judge_one(sid):
     with db.get_conn() as conn:
         s = db.one(conn.execute('SELECT * FROM submissions WHERE id=?', (sid,)))
-        if not s:
+        if not s or s['status'] == 'VOID':
             return
         conn.execute("UPDATE submissions SET status='JD' WHERE id=?", (sid,))
         p = db.one(conn.execute('SELECT * FROM problems WHERE id=?', (s['problem_id'],)))
@@ -310,11 +402,18 @@ def check_assignment_reward(conn, uid, aid):
 
 def worker_loop():
     while True:
-        sid = JUDGE_QUEUE.get()
+        priority, _, job = JUDGE_QUEUE.get()
         try:
+            if priority == _SAMPLE_PRIORITY:
+                _judge_sample_run(*job)
+                continue
+            sid = job
             judge_one(sid)
         except Exception:
             traceback.print_exc()
+            if priority == _SAMPLE_PRIORITY:
+                _finish_sample_run(job[0], 'SE', [], '样例评测系统异常，请联系管理员')
+                continue
             try:
                 with db.get_conn() as conn:
                     conn.execute("UPDATE submissions SET status='SE', message=? WHERE id=?",
@@ -706,9 +805,79 @@ def api_problem_detail(req):
 # =====================================================================
 # 提交 & 评测记录
 # =====================================================================
+def _submission_code(problem, body, *, sample_run=False):
+    template, score_mode = problem['code_template'], problem['score_mode']
+    violations = []
+    if template:
+        need('code' not in body, '此题需要通过填空编辑器提交')
+        need(body.get('template_version') == code_template.version(template, score_mode),
+             '题目代码模板已更新，请刷新题目后再提交', 409)
+        answers = body.get('answers')
+        try:
+            violations = code_template.blank_semicolon_indices(template, answers)
+            if violations:
+                code = code_template.assemble_for_display(template, answers)
+            elif sample_run:
+                code = code_template.assemble(template, answers, allow_blank_comment=score_mode == 'blanks')
+            else:
+                code = code_template.assemble(template, answers, literal=score_mode == 'blanks')
+        except code_template.TemplateError as exc:
+            raise ApiError(str(exc)) from None
+    else:
+        need('template_version' not in body, '题目已改为普通编程题，请刷新题目后再提交', 409)
+        code = body.get('code')
+    need(isinstance(code, str) and code.strip(), '代码不能为空')
+    need(len(code) <= code_template.MAX_CODE, '代码过长（上限 256KB）')
+    return code, violations
+
+
+@route('POST', r'/api/problems/([0-9]{1,19})/sample-runs', auth='user')
+def api_start_sample_run(req):
+    pid = int(req.params[0])
+    need(isinstance(req.body, dict), '试运行请求格式不正确')
+    with db.get_conn() as conn:
+        problem = _sample_problem(conn, pid, req.user)
+        samples = _public_sample_cases(problem)
+        code, violations = _submission_code(problem, req.body, sample_run=True)
+    run_id = uuid.uuid4().hex
+    run = _SampleRun(req.user['id'], pid)
+    with _sample_lock:
+        _prune_sample_results(time.monotonic())
+        need(all(active.user_id != run.user_id for active in _sample_active.values()),
+             '已有样例试运行在等待或执行，请稍候', 409)
+        if violations:
+            run.status = 'VOID'
+            run.message = code_template.blank_semicolon_message(violations)
+            run.cases = [{'case': i, 'status': 'VOID', 'time': 0, 'message': run.message}
+                         for i in range(1, len(samples) + 1)]
+            _store_sample_result(run_id, run)
+            return {'id': run_id, 'status': run.status, 'cases': run.cases, 'message': run.message}
+        need(len(_sample_active) < _MAX_SAMPLE_JOBS, '样例试运行队列已满，请稍后重试', 429)
+        _sample_active[run_id] = run
+        job = (run_id, code, samples, problem['time_limit'], problem['memory_limit'])
+        JUDGE_QUEUE.put((_SAMPLE_PRIORITY, next(_judge_sequence), job))
+    return {'id': run_id, 'status': 'PD'}
+
+
+@route('GET', r'/api/problems/([0-9]{1,19})/sample-runs/([0-9a-f]{32})', auth='user')
+def api_sample_run_status(req):
+    pid, run_id = int(req.params[0]), req.params[1]
+    with _sample_lock:
+        _prune_sample_results(time.monotonic())
+        run = _sample_active.get(run_id) or _sample_results.get(run_id)
+        need(run and run.problem_id == pid and run.user_id == req.user['id'], '试运行记录不存在或已过期', 404)
+        result = {'status': run.status, 'cases': run.cases, 'message': run.message}
+    with db.get_conn() as conn:
+        problem = db.one(conn.execute('SELECT id,visible,contest_only FROM problems WHERE id=?', (pid,)))
+        need(problem, '题目不存在', 404)
+        check_problem_access(conn, problem, req.user)
+    return result
+
+
 @route('POST', r'/api/submissions', auth='user')
 def api_submit(req):
     b = req.body
+    need(isinstance(b, dict), '提交请求格式不正确')
     pid = int(b.get('problem_id') or 0)
     need(pid, '缺少题目 ID')
     cid = int(b['contest_id']) if b.get('contest_id') else None
@@ -718,23 +887,7 @@ def api_submit(req):
         need(p, '题目不存在', 404)
         check_problem_access(conn, p, req.user)
         template = p['code_template']
-        blank_response, template_version = '', ''
-        if template:
-            need('code' not in b, '此题需要通过填空编辑器提交')
-            need(b.get('template_version') == code_template.version(template, p['score_mode']),
-                 '题目代码模板已更新，请刷新题目后再提交', 409)
-            try:
-                code = code_template.assemble(template, b.get('answers'), literal=p['score_mode'] == 'blanks')
-            except code_template.TemplateError as exc:
-                raise ApiError(str(exc)) from None
-            if p['score_mode'] == 'blanks':
-                blank_response = json.dumps(b['answers'], ensure_ascii=False)
-                template_version = b['template_version']
-        else:
-            need('template_version' not in b, '题目已改为普通编程题，请刷新题目后再提交', 409)
-            code = b.get('code')
-        need(isinstance(code, str) and code.strip(), '代码不能为空')
-        need(len(code) <= code_template.MAX_CODE, '代码过长（上限 256KB）')
+        code, violations = _submission_code(p, b)
         if cid:
             c = db.one(conn.execute('SELECT * FROM contests WHERE id=?', (cid,)))
             need(c, '竞赛不存在', 404)
@@ -750,15 +903,26 @@ def api_submit(req):
             need(db.one(conn.execute(
                 'SELECT id FROM assignment_problems WHERE assignment_id=? AND problem_id=?', (aid, pid))),
                 '该题目不属于这份作业')
+        blank_response, template_version = '', ''
+        if template and p['score_mode'] == 'blanks':
+            blank_response = json.dumps(b['answers'], ensure_ascii=False)
+            template_version = b['template_version']
+        now = db.now_str()
+        message = code_template.blank_semicolon_message(violations) if violations else ''
+        detail = [{'case': i, 'status': 'VOID', 'time': 0, 'message': '单行填空不得包含分号'}
+                  for i in violations]
         cur = conn.execute(
             'INSERT INTO submissions(user_id,problem_id,contest_id,assignment_id,lang,code,status,created_at,'
-            'blank_response,template_version) '
-            "SELECT ?,?,?,?,'python3',?,'PD',?,?,? WHERE EXISTS "
+            'blank_response,template_version,detail,message,judged_at) '
+            "SELECT ?,?,?,?,'python3',?,?,?,?,?,?,?,? WHERE EXISTS "
             '(SELECT 1 FROM problems WHERE id=? AND code_template=? AND score_mode=?)',
-            (req.user['id'], pid, cid, aid, code, db.now_str(), blank_response, template_version,
+            (req.user['id'], pid, cid, aid, code, 'VOID' if violations else 'PD', now,
+             blank_response, template_version, json.dumps(detail, ensure_ascii=False), message, now if violations else None,
              pid, template, p['score_mode']))
         need(cur.rowcount == 1, '题目已更新，请刷新题目后再提交', 409)
         sid = cur.lastrowid
+    if violations:
+        return {'id': sid, 'status': 'VOID', 'message': message}
     enqueue(sid)
     return {'id': sid}
 
@@ -871,7 +1035,9 @@ def api_submission_detail(req):
 def api_rejudge(req):
     sid = int(req.params[0])
     with db.get_conn() as conn:
-        need(db.one(conn.execute('SELECT id FROM submissions WHERE id=?', (sid,))), '记录不存在', 404)
+        submission = db.one(conn.execute('SELECT status FROM submissions WHERE id=?', (sid,)))
+        need(submission, '记录不存在', 404)
+        need(submission['status'] != 'VOID', '作废的提交不能重新评测', 409)
         conn.execute("UPDATE submissions SET status='PD', score=0, detail='[]', message='' WHERE id=?", (sid,))
     enqueue(sid)
     return {'ok': True}
@@ -962,7 +1128,7 @@ def compute_standings(conn, c, *, is_admin=False):
     subs = db.rows(conn.execute(
         f'SELECT s.*, {_visible_name(is_admin)} AS display_name, {_visible_login_id(is_admin)} AS username '
         'FROM submissions s JOIN users u ON u.id=s.user_id '
-        "WHERE s.contest_id=? AND s.status NOT IN ('PD','JD') ORDER BY s.id", (c['id'],)))
+        "WHERE s.contest_id=? AND s.status NOT IN ('PD','JD','VOID') ORDER BY s.id", (c['id'],)))
     start_ts = _ts(c['start_at'])
     board = {}
     first_blood = {}
@@ -1089,28 +1255,27 @@ def api_assignment_detail(req):
                 if cur is None or (cur['status'] != 'AC' and r['status'] == 'AC'):
                     mine[r['problem_id']] = {'status': r['status'], 'score': r['score']}
         data['problems'] = [dict(p, my=mine.get(p['problem_id'])) for p in probs]
-        if is_admin:
-            cids = data['class_ids']
-            sql = (f"SELECT id,{_visible_name(True)} AS display_name,{_visible_login_id(True)} AS username,points FROM users u "
-                   "WHERE status='active' AND role='user'")
-            params = []
-            if cids:
-                sql += ' AND id IN (SELECT user_id FROM class_members WHERE class_id IN (%s))' % ','.join('?' * len(cids))
-                params = cids
-            users = db.rows(conn.execute(sql + ' ORDER BY username', params))
-            pids = [p['problem_id'] for p in probs]
-            prog = []
-            for u in users:
-                row = {'user': u, 'solved': 0, 'total': len(pids), 'cells': {}}
-                if pids:
-                    for r in conn.execute(
-                        "SELECT problem_id, status FROM submissions WHERE user_id=? AND status='AC' "
-                        'AND problem_id IN (%s) GROUP BY problem_id' % ','.join('?' * len(pids)),
-                            [u['id']] + pids):
-                        row['cells'][r['problem_id']] = 'AC'
-                row['solved'] = len(row['cells'])
-                prog.append(row)
-            data['progress'] = prog
+        cids = data['class_ids']
+        audience = "u.status='active' AND u.role='user'"
+        if cids:
+            audience += (' AND u.id IN (SELECT user_id FROM class_members WHERE class_id IN (%s))'
+                         % ','.join('?' * len(cids)))
+        identity = 'u.uid,u.display_name,u.real_name' if is_admin else 'u.display_name'
+        order = 'COALESCE(u.uid,u.username)' if is_admin else 'u.display_name,u.id'
+        users = db.rows(conn.execute(f'SELECT u.id,{identity} FROM users u WHERE {audience} ORDER BY {order}', cids))
+        cells_by_user = {}
+        if probs and users:
+            for result in conn.execute(
+                    'SELECT s.user_id,s.problem_id FROM assignment_problems ap '
+                    'JOIN problems p ON p.id=ap.problem_id '
+                    "JOIN submissions s ON s.problem_id=ap.problem_id AND s.status='AC' "
+                    'JOIN users u ON u.id=s.user_id '
+                    f'WHERE ap.assignment_id=? AND {audience} GROUP BY s.user_id,s.problem_id', [aid] + cids):
+                cells_by_user.setdefault(result['user_id'], {})[result['problem_id']] = 'AC'
+        data['progress'] = []
+        for user in users:
+            cells = cells_by_user.get(user.pop('id'), {})
+            data['progress'].append({'user': user, 'solved': len(cells), 'total': len(probs), 'cells': cells})
         return data
 
 
@@ -2291,7 +2456,7 @@ def _contest_datetime(value, label):
         datetime.datetime.strptime(value, '%Y-%m-%d %H:%M:%S')
     except ValueError:
         raise ApiError(message) from None
-    return value
+    return value[:16] + ':00'
 
 
 def _contest_payload(b):

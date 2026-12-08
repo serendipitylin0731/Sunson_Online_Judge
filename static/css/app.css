@@ -525,7 +525,9 @@ table.tbl td.center, table.tbl th.center { text-align: center; }
 .activity-detail > .card-body { padding: clamp(16px, 3vw, 24px); }
 .activity-detail .activity-timer { margin-bottom: 16px; }
 .activity-detail .activity-time-label { color: var(--text-2); font-weight: 600; }
-.activity-detail .progress { height: 8px; background: var(--primary-line); }
+.activity-detail .progress { height: 8px; background: var(--gray-soft); }
+.activity-detail .progress > i { background: linear-gradient(90deg, #a63b10, #d36b13); }
+[data-theme="dark"] .activity-detail .progress > i { background: linear-gradient(90deg, #fb895c, #ffc956); }
 .activity-detail-meta { margin-bottom: 8px; flex-wrap: wrap; }
 .activity-detail h1 { margin-bottom: 8px; font-size: 22px; overflow-wrap: anywhere; }
 .activity-detail-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
@@ -609,12 +611,15 @@ table.tbl td.center, table.tbl th.center { text-align: center; }
 .home-notice { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .home-notice:last-child { border: 0; padding: 0; margin: 0; }
 .home-notice .md { margin: 5px 0; }
-.activity-context { display: block; padding: 10px 14px; margin-bottom: 10px; }
+.activity-returns { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; margin-bottom: 10px; }
+.activity-returns[hidden] { display: none; }
+.activity-return-link { flex-shrink: 0; gap: 4px; padding-inline: 8px; color: var(--text-2); }
+.activity-return-link > span { display: flex; }
+.activity-return-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .problem-mode .app { height: 100vh; height: 100dvh; min-height: 360px; }
 .problem-mode .sidebar { height: 100%; }
 .problem-mode .view { display: flex; flex-direction: column; min-height: 0; max-width: none; padding: 12px 16px; }
 .problem-mode .foot { flex-shrink: 0; padding-bottom: 10px; }
-.problem-mode .activity-context { flex-shrink: 0; overflow-wrap: anywhere; }
 .problem-workspace {
   flex: 1; min-height: 0; grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr));
   align-items: stretch; gap: 12px;
@@ -631,6 +636,11 @@ table.tbl td.center, table.tbl th.center { text-align: center; }
 .problem-head h2, #pTab { overflow-wrap: anywhere; }
 .problem-badges { margin-top: 6px; flex-wrap: wrap; gap: 6px; }
 #problemTabs { padding-inline: 15px; margin-bottom: 0; }
+.problem-sample-heading { flex-wrap: wrap; margin: 20px 0 8px; }
+.md .problem-sample-heading h3 { margin: 0; }
+.problem-sample-meta { flex-wrap: wrap; margin-bottom: 5px; }
+.problem-sample-message, .problem-sample-error:not(:empty) { margin-bottom: 8px; white-space: pre-wrap; }
+.problem-sample-error { color: var(--red); }
 .problem-sample { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
 .editor-submit-actions { margin-top: 14px; flex-wrap: wrap; }
 .editor-limits { display: flex; flex-wrap: wrap; gap: 2px 10px; }

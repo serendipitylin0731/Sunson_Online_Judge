@@ -254,17 +254,29 @@
   };
 
   // ============================================================ 题目详情
+  let sampleRun = null;
+
+  function activityReturnLink(kind, id) {
+    const label = kind === 'contest' ? '返回竞赛' : '返回作业';
+    return `<a class="btn btn-sm btn-ghost activity-return-link" href="#/${kind}/${id}">
+      <span aria-hidden="true">${A.icon('back', 15)}</span>${label}</a>`;
+  }
+
   V.problem = async function (id) {
     const ctx = A.query;
     const p = await A.get('/api/problems/' + id);
     const assignment = ctx.assignment ? await A.get('/api/assignments/' + ctx.assignment).catch(() => null) : null;
     if (A.route !== '/problem/' + id || A.query !== ctx) return;
+    sampleRun = null;
     A.setCrumb([{ t: '题库', href: '#/problems' }, { t: 'P' + p.id }]);
+    const contestId = /^[0-9]+$/.test(ctx.contest || '') ? ctx.contest : '';
     view().innerHTML = `
-      ${assignment ? `<a class="card activity-context" href="#/assignment/${assignment.id}">
-        作业 · ${A.esc(assignment.title)} · 截止 ${A.fmtDate(assignment.end_at)}
-      </a>` : ''}
-      ${ctx.contest ? `<a class="card activity-context" href="#/contest/${Number(ctx.contest)}">返回竞赛</a>` : ''}
+      ${assignment || contestId ? `<nav class="activity-returns" aria-label="活动导航">
+        ${assignment ? activityReturnLink('assignment', assignment.id) : ''}
+        ${contestId ? activityReturnLink('contest', contestId) : ''}
+        ${assignment ? `<span class="small muted activity-return-note" title="${A.esc(assignment.title)}">
+          ${A.esc(assignment.title)} · 截止 ${A.fmtDate(assignment.end_at)}</span>` : ''}
+      </nav>` : ''}
       <div class="problem-workspace" id="problemWorkspace">
         <section class="card problem-statement">
           <div class="card-head problem-head">
@@ -313,6 +325,72 @@
     </div>`;
   }
 
+  function editorPayload(problem) {
+    if (problem.editor) {
+      return {
+        template_version: problem.editor.version,
+        answers: Array.from(document.querySelectorAll('#problemEditor [data-region]'), (field) => field.value),
+      };
+    }
+    const code = document.querySelector('#problemEditor .editor-area')?.value || '';
+    if (code.trim()) return { code };
+    A.toast('代码不能为空', 'err');
+    return null;
+  }
+
+  function sampleRunPending(status) {
+    return status === 'PD' || status === 'JD';
+  }
+
+  function paintSampleRun() {
+    const button = document.getElementById('runSampleTests');
+    if (!button) return;
+    const status = sampleRun?.status;
+    button.disabled = sampleRunPending(status);
+    document.getElementById('sampleRunMessage').textContent = sampleRun?.error || '';
+    document.querySelectorAll('[data-sample-status]').forEach((node) => {
+      const entry = sampleRun?.cases?.find((item) => item.case === Number(node.dataset.sampleStatus));
+      const verdict = entry?.status || status;
+      node.innerHTML = verdict ? A.statusBadge(verdict) : '<span class="badge">未运行</span>';
+      node.title = entry?.message || '';
+      const message = node.closest('.problem-sample-meta').nextElementSibling;
+      message.textContent = entry?.message || '';
+      message.hidden = !message.textContent;
+    });
+  }
+
+  V.runSampleTests = async function () {
+    const problem = V._problem;
+    const query = A.query;
+    if (!problem?.samples?.length || sampleRunPending(sampleRun?.status)) return;
+    const body = editorPayload(problem);
+    if (!body) return;
+    const run = { status: 'PD', cases: [], error: '' };
+    sampleRun = run;
+    paintSampleRun();
+    const current = () => sampleRun === run && A.route === `/problem/${problem.id}` && A.query === query;
+    const path = `/api/problems/${problem.id}/sample-runs`;
+    try {
+      let result = await A.post(path, body);
+      const resultPath = `${path}/${encodeURIComponent(result.id)}`;
+      while (current()) {
+        run.status = result.status;
+        run.cases = result.cases || [];
+        run.error = !run.cases.length && result.message ? result.message : '';
+        paintSampleRun();
+        if (!sampleRunPending(run.status)) return;
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        if (!current()) return;
+        result = await A.get(resultPath);
+      }
+    } catch (e) {
+      if (!current()) return;
+      run.status = '';
+      run.error = e.message;
+      paintSampleRun();
+    }
+  };
+
   V.switchTab = function (t) {
     const p = V._problem;
     if (!p) return;
@@ -338,8 +416,17 @@
         ${A.md(p.input_desc)}
         <h3 style="font-size:15px">输出格式</h3>
         ${A.md(p.output_desc)}
-        <h3 style="font-size:15px">样例</h3>
+        <div class="flex problem-sample-heading">
+          <h3>样例</h3>
+          ${p.samples?.length ? '<button type="button" class="btn btn-primary btn-sm" id="runSampleTests" onclick="V.runSampleTests()">运行样例测评</button>' : ''}
+        </div>
+        ${p.samples?.length ? '<div class="small problem-sample-error" id="sampleRunMessage" role="status"></div>' : ''}
         ${(p.samples || []).map((s, i) => `
+          <div class="flex problem-sample-meta">
+            <strong class="small">样例 ${i + 1}</strong>
+            <span data-sample-status="${i + 1}" role="status"></span>
+          </div>
+          <div class="small muted problem-sample-message" hidden></div>
           <div class="problem-sample">
             <div><div class="small muted" style="margin-bottom:5px">输入 #${i + 1}</div>
               <pre class="code" id="si${i}" style="min-height:46px">${A.esc(s.input)}</pre></div>
@@ -348,6 +435,7 @@
           </div>`).join('') || '<p class="muted">暂无样例</p>'}
         ${p.hint ? `<h3 style="font-size:15px">提示</h3>${A.md(p.hint)}` : ''}
       </div>`;
+      paintSampleRun();
     }
 
     if (t === 'submit') {
@@ -564,23 +652,18 @@ ${text}</textarea></div>
     if (!p) return;
     const btn = document.getElementById('submitBtn');
     if (!btn || btn.disabled) return;
-    const body = { problem_id: p.id };
+    const code = editorPayload(p);
+    if (!code) return;
+    const body = { problem_id: p.id, ...code };
     const draftKey = p.editor ? templateDraftKey(p) : 'oj_draft_' + p.id;
-    if (p.editor) {
-      body.template_version = p.editor.version;
-      body.answers = Array.from(document.querySelectorAll('#problemEditor [data-region]'), (field) => field.value);
-      if (body.answers.some((answer) => !answer.trim())) return A.toast('请填写全部可编辑区域', 'err');
-    } else {
-      body.code = document.querySelector('#problemEditor .editor-area')?.value || '';
-      if (!body.code.trim()) return A.toast('代码不能为空', 'err');
-    }
     btn.disabled = true;
     btn.textContent = '提交中…';
     try {
       if (A.query.contest) body.contest_id = +A.query.contest;
       if (A.query.assignment) body.assignment_id = +A.query.assignment;
       const r = await A.post('/api/submissions', body);
-      A.toast('已提交，正在评测…');
+      if (r.status === 'VOID') A.toast('提交判定为违规（VOID）', 'err');
+      else A.toast('已提交，正在评测…');
       try { localStorage.removeItem(draftKey); }
       catch { /* 已完成提交 */ }
       A.go('#/submission/' + r.id);
@@ -608,10 +691,10 @@ ${text}</textarea></div>
     A.setCrumb([{ t: '评测记录' }]);
     const st = V.sState;
     view().innerHTML = `
+      <nav id="sBack" class="activity-returns" aria-label="活动导航" hidden></nav>
       <div class="page-head">
         <div><h1 id="sTitle">评测记录</h1><p id="sSummary"></p></div>
         <div class="right">
-          <a id="sBack" class="btn" style="display:none"></a>
           ${A.user ? `<div class="tabs pill" id="submissionTabs" style="margin:0">
             ${[['全部', 0], ['我的', 1]].map(([label, value]) => `<button class="tab ${st.mine === value ? 'on' : ''}"
               aria-pressed="${st.mine === value}" data-mine="${value}" onclick="V.sSet('mine',${value})">${label}</button>`).join('')}
@@ -622,7 +705,7 @@ ${text}</textarea></div>
         <div class="filter-bar">
           <select class="select filter-select" aria-label="评测状态筛选" onchange="V.sSet('status',this.value)">
             <option value="">全部状态</option>
-            ${Object.entries({ AC: '通过', WA: '答案错误', TLE: '超时', MLE: '超出内存限制', RE: '运行错误', CE: '语法错误', OLE: '输出超限', SE: '系统错误', PD: '等待评测', JD: '评测中' }).map(([k, label]) =>
+            ${Object.entries({ AC: '通过', WA: '答案错误', VOID: '违规（VOID）', TLE: '超时', MLE: '超出内存限制', RE: '运行错误', CE: '语法错误', OLE: '输出超限', SE: '系统错误', PD: '等待评测', JD: '评测中' }).map(([k, label]) =>
               `<option value="${k}" ${st.status === k ? 'selected' : ''}>${label}</option>`).join('')}
           </select>
           ${A.isAdmin() ? `<div class="search-box filter-search">${A.icon('search', 15)}
@@ -685,9 +768,10 @@ ${text}</textarea></div>
     if (scope) {
       const href = `#/${scope.kind}/${scope.id}`;
       const back = document.getElementById('sBack');
-      back.href = href;
-      back.textContent = scope.kind === 'contest' ? '返回竞赛' : '返回作业';
-      back.style.display = '';
+      if (back.hidden) {
+        back.innerHTML = activityReturnLink(scope.kind, scope.id);
+        back.hidden = false;
+      }
       A.setCrumb([{ t: scope.title, href }, { t: '评测记录' }]);
     } else if (range && A.isAdmin()) {
       A.setCrumb([{ t: '概览', href: `#/admin?tab=overview&period=${encodeURIComponent(qs.get('period'))}` }, { t: '最近提交' }]);
@@ -722,10 +806,11 @@ ${text}</textarea></div>
     if (A.route !== route || A.query !== query) return;
     const scope = submissionScopeParams(query).toString();
     A.setCrumb([{ t: '评测记录', href: '#/submissions' + (scope ? '?' + scope : '') }, { t: '#' + s.id }]);
-    const cls = { AC: 'v-ac', WA: 'v-wa', TLE: 'v-tle', MLE: 'v-tle', RE: 'v-re' }[s.status] || 'v-ce';
-    const big = { AC: '🎉', WA: '❌', TLE: '⏱️', MLE: '⚠️', RE: '💥', CE: '🧩', PD: '⌛', JD: '⌛', SE: '🛠️' }[s.status] || '❔';
+    const isVoid = s.status === 'VOID';
+    const cls = { AC: 'v-ac', WA: 'v-wa', VOID: 'v-wa', TLE: 'v-tle', MLE: 'v-tle', RE: 'v-re' }[s.status] || 'v-ce';
+    const big = { AC: '🎉', WA: '❌', VOID: '⚠️', TLE: '⏱️', MLE: '⚠️', RE: '💥', CE: '🧩', PD: '⌛', JD: '⌛', SE: '🛠️' }[s.status] || '❔';
     const label = (A.statusBadge(s.status).match(/>([^<]+)</) || [0, s.status])[1];
-    const unit = s.score_mode === 'blanks' ? '填空' : '测试点';
+    const unit = s.score_mode === 'blanks' || isVoid ? '填空' : '测试点';
     const passed = (s.detail || []).filter((x) => x.status === 'AC').length;
 
     view().innerHTML = `
@@ -737,7 +822,7 @@ ${text}</textarea></div>
         </div>
         <div style="text-align:right">
           <div style="font-size:22px;font-weight:700;letter-spacing:-.02em">${s.score}<span style="font-size:13px;color:var(--muted)"> / 100</span></div>
-          <div class="small muted">${passed} / ${s.detail_count} ${unit}通过 · ${s.time_used} ms</div>
+          ${isVoid ? '' : `<div class="small muted">${passed} / ${s.detail_count} ${unit}通过 · ${s.time_used} ms</div>`}
         </div>
       </div>
 
@@ -765,7 +850,7 @@ ${text}</textarea></div>
             <div class="card-head"><h3>源代码</h3>
               <div class="right">
                 ${s.code ? `<button class="btn btn-sm btn-ghost" onclick="App.copySel('#codeBlock')">复制</button>` : ''}
-                ${A.isAdmin() ? `<button class="btn btn-sm" onclick="V.rejudge(${s.id})">重新评测</button>` : ''}
+                ${A.isAdmin() && !isVoid ? `<button class="btn btn-sm" onclick="V.rejudge(${s.id})">重新评测</button>` : ''}
               </div>
             </div>
             <div class="card-body" style="padding:0">
@@ -1111,14 +1196,17 @@ ${text}</textarea></div>
           </tr>`).join('')}</tbody></table></div>
       </div>
 
-      ${isAdmin && a.progress ? `<div class="card">
+      ${a.progress ? `<div class="card">
         <div class="card-head"><h3>完成情况</h3>
           <div class="right small muted">${a.progress.length} 名学生</div></div>
         <div class="table-wrap"><table class="tbl">
-          <thead><tr><th>学生</th><th class="center" style="width:100px">完成</th>
+          <thead><tr>${isAdmin ? '<th>UID</th>' : ''}<th>昵称</th>${isAdmin ? '<th>姓名</th>' : ''}
+            <th class="center" style="width:100px">完成</th>
             ${a.problems.map((p, i) => `<th class="center" style="width:54px">${i + 1}</th>`).join('')}</tr></thead>
           <tbody>${a.progress.map((r) => `<tr>
-            <td class="cell-title">${A.esc(r.user.display_name)} <span class="small muted">${A.esc(r.user.username)}</span></td>
+            ${isAdmin ? `<td class="mono">${A.esc(r.user.uid || '—')}</td>` : ''}
+            <td class="cell-title">${A.esc(r.user.display_name)}</td>
+            ${isAdmin ? `<td>${A.esc(r.user.real_name || '—')}</td>` : ''}
             <td class="center"><b>${r.solved}</b><span class="muted">/${r.total}</span></td>
             ${a.problems.map((p) => `<td class="center">${r.cells[p.problem_id] ? '<span class="st-cell ac">✓</span>' : '<span class="st-cell zero">·</span>'}</td>`).join('')}
           </tr>`).join('')}</tbody></table></div>

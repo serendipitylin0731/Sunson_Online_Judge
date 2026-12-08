@@ -18,7 +18,7 @@ import subprocess
 import traceback
 from contextlib import nullcontext
 
-from . import judge_limits
+from . import code_template, judge_limits
 
 MAX_OUTPUT = 32 * 1024 * 1024  # 32MB 输出上限
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
@@ -115,12 +115,22 @@ def _run_one(cwd, stdin_data: bytes, time_limit_ms: int, memory_limit_mb: int, p
 
 
 def grade_blanks(answers, keys):
-    if not keys or len(answers) != len(keys):
+    if not keys or len(answers) != len(keys) or any(not isinstance(answer, str) for answer in answers):
         return 'SE', 0, 0, [], '填空答案包与题目模板不匹配'
+    violations = {i for i, answer in enumerate(answers, 1) if code_template.has_blank_semicolon(answer)}
+    if violations:
+        detail = [{'case': i, 'status': 'VOID', 'time': 0,
+                   'message': '填空含有分号' if i in violations else '未评测'}
+                  for i in range(1, len(answers) + 1)]
+        return 'VOID', 0, 0, detail, code_template.blank_semicolon_message(sorted(violations))
     detail = []
     passed = 0
     for i, (answer, accepted) in enumerate(zip(answers, keys), 1):
-        correct = answer.strip() in accepted
+        answer = answer.strip()
+        correct = answer in accepted
+        if not correct:
+            key = code_template.blank_answer_key(answer)
+            correct = key is not None and any(code_template.blank_answer_key(candidate) == key for candidate in accepted)
         passed += correct
         detail.append({'case': i, 'status': 'AC' if correct else 'WA',
                        'time': 0, 'message': '' if correct else '答案不匹配'})

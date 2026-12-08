@@ -1898,9 +1898,9 @@
     } catch (e) { A.toast(e.message, 'err'); }
   };
 
-  function toLocalInput(s, length = 16) {
+  function toLocalInput(s) {
     if (!s) return '';
-    return String(s).replace(' ', 'T').slice(0, length);
+    return String(s).replace(' ', 'T').slice(0, 16);
   }
 
   function activityPicker(id, title, placeholder, ordered = false) {
@@ -2086,8 +2086,8 @@
 
   V.adminEditContest = async function (id) {
     const c = await A.get('/api/admin/contests/' + id);
-    V.cf = { id: c.id, title: c.title, description: c.description, start_at: toLocalInput(c.start_at, 19),
-      end_at: toLocalInput(c.end_at, 19), kind: c.kind, password: c.password, visible: !!c.visible,
+    V.cf = { id: c.id, title: c.title, description: c.description, start_at: toLocalInput(c.start_at),
+      end_at: toLocalInput(c.end_at), kind: c.kind, password: c.password, visible: !!c.visible,
       problem_ids: c.problem_ids || [] };
     V.openContestForm();
   };
@@ -2113,9 +2113,9 @@
         </div>
         <div class="form-grid">
           <div class="field"><label class="label">开始时间 <span class="req">*</span></label>
-            <input class="input" type="datetime-local" step="1" required value="${A.esc(f.start_at)}" onchange="V.cf.start_at=this.value"></div>
+            <input class="input" type="datetime-local" step="60" required value="${A.esc(f.start_at)}" onchange="V.cf.start_at=this.value"></div>
           <div class="field"><label class="label">结束时间 <span class="req">*</span></label>
-            <input class="input" type="datetime-local" step="1" required value="${A.esc(f.end_at)}" onchange="V.cf.end_at=this.value"></div>
+            <input class="input" type="datetime-local" step="60" required value="${A.esc(f.end_at)}" onchange="V.cf.end_at=this.value"></div>
         </div>
         <div class="form-grid">
           <div class="field"><label class="label">比赛密码（选填）</label>
@@ -2140,7 +2140,7 @@
     const modal = document.querySelector('#modalRoot .modal');
     if (!f.title.trim()) return A.toast('请填写竞赛标题', 'err');
     if (!f.start_at || !f.end_at) return A.toast('请填写开始时间和结束时间', 'err');
-    if (f.end_at.padEnd(19, ':00') <= f.start_at.padEnd(19, ':00')) {
+    if (f.end_at <= f.start_at) {
       return A.toast('结束时间必须晚于开始时间', 'err');
     }
     try {
